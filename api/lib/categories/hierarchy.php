@@ -57,6 +57,33 @@ function ensureCategoryParentColumn($pdo) {
     return $available;
 }
 
+// Pastikan kolom sort_order tersedia untuk pengurutan kategori kustom.
+function ensureCategorySortOrderColumn($pdo) {
+    static $available = null;
+    if ($available !== null) return $available;
+
+    $available = false;
+    try {
+        $stmt = $pdo->query("SHOW COLUMNS FROM `cybank_categories` LIKE 'sort_order'");
+        $exists = $stmt ? (bool) $stmt->fetch() : false;
+
+        if (!$exists) {
+            runCategoryDdl($pdo, "ALTER TABLE `cybank_categories` ADD COLUMN `sort_order` INTEGER NOT NULL DEFAULT 0");
+        }
+    } catch (Throwable $e) {
+        // Abaikan bila hosting tidak mengizinkan ALTER; fallback ke urutan default.
+    }
+
+    try {
+        $verify = $pdo->query("SHOW COLUMNS FROM `cybank_categories` LIKE 'sort_order'");
+        $available = $verify ? (bool) $verify->fetch() : false;
+    } catch (Throwable $e) {
+        $available = false;
+    }
+
+    return $available;
+}
+
 // Ambil id kategori beserta seluruh turunannya (untuk filter transaksi).
 function getCategoryDescendantIds($pdo, $userId, $categoryId) {
     $ids = [intval($categoryId)];

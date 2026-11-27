@@ -29,6 +29,7 @@ model CybankCategory {
   id         Int      @id @default(autoincrement())
   userId     Int      @map("user_id")
   parentId   Int?     @map("parent_id")
+  sortOrder  Int      @default(0) @map("sort_order")
   name       String   @db.VarChar(100)
   type       String   @default("EXPENSE") @db.VarChar(20) // EXPENSE, INCOME
   icon       String?  @db.VarChar(50)

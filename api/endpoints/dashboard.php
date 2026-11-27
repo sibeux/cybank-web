@@ -5,6 +5,7 @@ $pdo = getDbConnection();
 $user = requireAuth();
 $userId = $user['userId'];
 $hasHierarchy = ensureCategoryParentColumn($pdo);
+$hasSortOrder = ensureCategorySortOrderColumn($pdo);
 
 // 1. Accounts
 $stmt = $pdo->prepare("SELECT id, name, type, currency, balance, invested_amount FROM cybank_accounts WHERE user_id = ? ORDER BY created_at ASC");
@@ -18,10 +19,16 @@ $accounts = array_map(function($acc) {
 
 $totalBalance = array_sum(array_column($accounts, 'balance'));
 
-// 2. Categories (beserta info grup/induk)
-$catSql = $hasHierarchy
-    ? "SELECT id, name, type, icon, color, parent_id FROM cybank_categories WHERE user_id = ? ORDER BY parent_id IS NOT NULL ASC, name ASC"
-    : "SELECT id, name, type, icon, color FROM cybank_categories WHERE user_id = ? ORDER BY name ASC";
+// 2. Categories (beserta info grup/induk & urutan kustom)
+$catSelect = "id, name, type, icon, color"
+    . ($hasHierarchy ? ", parent_id" : "")
+    . ($hasSortOrder ? ", sort_order" : "");
+$catOrder = [];
+if ($hasHierarchy) $catOrder[] = "parent_id IS NOT NULL ASC";
+if ($hasSortOrder) $catOrder[] = "sort_order ASC";
+$catOrder[] = "name ASC";
+$catOrder[] = "id ASC";
+$catSql = "SELECT {$catSelect} FROM cybank_categories WHERE user_id = ? ORDER BY " . implode(", ", $catOrder);
 $stmt = $pdo->prepare($catSql);
 $stmt->execute([$userId]);
 $catRows = $stmt->fetchAll();
@@ -33,6 +40,8 @@ $categories = array_map(function($cat) use ($hasHierarchy) {
     $cat['id'] = intval($cat['id']);
     $cat['parent_id'] = $hasHierarchy && !empty($cat['parent_id'] ?? null) ? intval($cat['parent_id']) : null;
     $cat['parentId'] = $cat['parent_id'];
+    $cat['sort_order'] = intval($cat['sort_order'] ?? 0);
+    $cat['sortOrder'] = $cat['sort_order'];
     return $cat;
 }, $catRows);
 

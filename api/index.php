@@ -92,6 +92,11 @@ switch ($endpoint) {
         }
         break;
 
+    case 'categories/reorder':
+        if ($method !== 'POST' && $method !== 'PUT' && $method !== 'PATCH') methodNotAllowed();
+        require $endpoints . '/categories/reorder.php';
+        break;
+
     // ------------------------------------------------------------------------
     // TRANSACTIONS
     // ------------------------------------------------------------------------

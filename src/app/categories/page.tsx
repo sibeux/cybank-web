@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { compareCategoryOrder } from "@/lib/categories";
 import {
   CategoryIcon,
   CATEGORY_ICONS,
@@ -15,6 +16,8 @@ import {
 } from "@/components/CategoryIcon";
 import {
   ArrowLeft,
+  ArrowUp,
+  ArrowDown,
   Plus,
   Search,
   Edit2,
@@ -46,6 +49,8 @@ export interface CategoryItem {
   parent_id?: number | null;
   parentId?: number | null;
   parent_name?: string | null;
+  sort_order?: number;
+  sortOrder?: number;
   children_count?: number;
   envelope_id?: string | null;
   transaction_count?: number;
@@ -177,11 +182,10 @@ export default function CategoriesPage() {
         const parentId = cat.parent_id ?? cat.parentId ?? null;
         return !parentId || !knownIds.has(parentId);
       })
+      .sort(compareCategoryOrder)
       .map((root) => ({
         root,
-        children: (childrenByParent.get(root.id) ?? []).sort((a, b) =>
-          a.name.localeCompare(b.name)
-        ),
+        children: (childrenByParent.get(root.id) ?? []).sort(compareCategoryOrder),
       }));
   }, [categories]);
 
@@ -282,6 +286,45 @@ export default function CategoriesPage() {
     setCollapsedGroups((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
+  };
+
+  // Ubah urutan kategori (induk antar induk, atau subkategori dalam grupnya)
+  const handleMoveCategory = async (
+    catId: number,
+    direction: "up" | "down",
+    siblingIds: number[]
+  ) => {
+    const idx = siblingIds.indexOf(catId);
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= siblingIds.length) return;
+
+    const nextIds = [...siblingIds];
+    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+
+    const orderMap = new Map(nextIds.map((id, order) => [id, order]));
+    const previous = categories;
+
+    setCategories((prev) =>
+      prev.map((c) =>
+        orderMap.has(c.id)
+          ? { ...c, sort_order: orderMap.get(c.id), sortOrder: orderMap.get(c.id) }
+          : c
+      )
+    );
+
+    try {
+      const res = await apiFetch("/api/v1/categories/reorder", {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ orderedIds: nextIds }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setCategories(previous);
+      }
+    } catch {
+      setCategories(previous);
+    }
   };
 
   // Kategori yang boleh menjadi induk: harus kategori utama & bertipe sama
@@ -636,11 +679,14 @@ export default function CategoriesPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredTree.map(({ root, children }) => {
+            {filteredTree.map(({ root, children }, groupIdx) => {
               const isExpense = root.type === "EXPENSE";
               const groupColor = root.color || (isExpense ? "#f43f5e" : "#10b981");
               const hasChildren = children.length > 0;
               const isCollapsed = !search.trim() && collapsedGroups.includes(root.id);
+              const isSearching = search.trim() !== "";
+              const rootSiblingIds = filteredTree.map((g) => g.root.id);
+              const childSiblingIds = children.map((c) => c.id);
               const rootTxCount = Number(root.transaction_count || 0);
               const childrenTxCount = children.reduce(
                 (total, child) => total + Number(child.transaction_count || 0),
@@ -724,6 +770,24 @@ export default function CategoriesPage() {
                     {/* Aksi grup */}
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
+                        type="button"
+                        onClick={() => handleMoveCategory(root.id, "up", rootSiblingIds)}
+                        disabled={isSearching || groupIdx === 0}
+                        className="p-1.5 sm:p-2 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                        title={isSearching ? "Clear search to reorder" : "Move up"}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveCategory(root.id, "down", rootSiblingIds)}
+                        disabled={isSearching || groupIdx === rootSiblingIds.length - 1}
+                        className="p-1.5 sm:p-2 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                        title={isSearching ? "Clear search to reorder" : "Move down"}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      </button>
+                      <button
                         onClick={() => handleOpenAdd(root)}
                         className="p-2 rounded-lg text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                         title="Add subcategory"
@@ -750,7 +814,7 @@ export default function CategoriesPage() {
                   {/* Subkategori */}
                   {hasChildren && !isCollapsed && (
                     <div className="border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/30">
-                      {children.map((child) => {
+                      {children.map((child, childIdx) => {
                         // Warna subkategori selalu sama dengan warna induknya
                         const childColor = groupColor;
                         const childTxCount = Number(child.transaction_count || 0);
@@ -780,6 +844,24 @@ export default function CategoriesPage() {
                             </span>
 
                             <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleMoveCategory(child.id, "up", childSiblingIds)}
+                                disabled={isSearching || childIdx === 0}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                title={isSearching ? "Clear search to reorder" : "Move up"}
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveCategory(child.id, "down", childSiblingIds)}
+                                disabled={isSearching || childIdx === childSiblingIds.length - 1}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                title={isSearching ? "Clear search to reorder" : "Move down"}
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
                               <button
                                 onClick={() => handleOpenEdit(child)}
                                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800 transition cursor-pointer"

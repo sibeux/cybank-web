@@ -23,6 +23,8 @@ function formatCategoryRow($row, $hasHierarchy, array $childCountMap = []) {
     $row['user_id'] = intval($row['user_id']);
     $row['parent_id'] = $hasHierarchy && !empty($row['parent_id'] ?? null) ? intval($row['parent_id']) : null;
     $row['parentId'] = $row['parent_id'];
+    $row['sort_order'] = intval($row['sort_order'] ?? 0);
+    $row['sortOrder'] = $row['sort_order'];
     $row['children_count'] = $childCountMap[$row['id']] ?? 0;
     if (array_key_exists('transaction_count', $row)) {
         $row['transaction_count'] = intval($row['transaction_count']);

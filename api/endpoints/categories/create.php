@@ -5,6 +5,7 @@ $pdo = getDbConnection();
 $user = requireAuth();
 $userId = $user['userId'];
 $hasHierarchy = ensureCategoryParentColumn($pdo);
+$hasSortOrder = ensureCategorySortOrderColumn($pdo);
 
 $input = getJsonInput();
 $name = trim($input['name'] ?? '');
@@ -22,8 +23,21 @@ if (!$hasHierarchy && $parentInput !== null && $parentInput !== '') {
     jsonResponse(['success' => false, 'message' => 'Fitur grup kategori belum aktif di database. Jalankan migrasi: npm run db:migrate'], 400);
 }
 
-$stmt = $pdo->prepare("INSERT INTO cybank_categories (user_id, name, type, icon, color, envelope_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())");
-$stmt->execute([$userId, $name, $type, $icon, $color, $envelopeId]);
+if ($hasSortOrder) {
+    $sortOrder = isset($input['sortOrder'])
+        ? intval($input['sortOrder'])
+        : (isset($input['sort_order']) ? intval($input['sort_order']) : null);
+    if ($sortOrder === null) {
+        $maxStmt = $pdo->prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM cybank_categories WHERE user_id = ?");
+        $maxStmt->execute([$userId]);
+        $sortOrder = intval($maxStmt->fetchColumn());
+    }
+    $stmt = $pdo->prepare("INSERT INTO cybank_categories (user_id, name, type, icon, color, envelope_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())");
+    $stmt->execute([$userId, $name, $type, $icon, $color, $envelopeId, $sortOrder]);
+} else {
+    $stmt = $pdo->prepare("INSERT INTO cybank_categories (user_id, name, type, icon, color, envelope_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())");
+    $stmt->execute([$userId, $name, $type, $icon, $color, $envelopeId]);
+}
 $newId = intval($pdo->lastInsertId());
 
 if ($hasHierarchy && $parentInput !== null && $parentInput !== '') {

@@ -79,6 +79,21 @@ async function applyMigration() {
       console.log("✓ Added column: cybank_categories.parent_id (category grouping)");
     }
 
+    // 2b-2. Pastikan kolom sort_order ada pada tabel lama (custom category ordering)
+    const sortOrderColumns = await prisma.$queryRawUnsafe<any[]>(`
+      SELECT COLUMN_NAME
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'cybank_categories'
+        AND COLUMN_NAME = 'sort_order';
+    `);
+    if (sortOrderColumns.length === 0) {
+      await prisma.$executeRawUnsafe(`
+        ALTER TABLE \`cybank_categories\` ADD COLUMN \`sort_order\` INTEGER NOT NULL DEFAULT 0 AFTER \`parent_id\`;
+      `);
+      console.log("✓ Added column: cybank_categories.sort_order (category ordering)");
+    }
+
     // 2c. Foreign key self-referencing untuk grouping kategori
     const categoryFks = await prisma.$queryRawUnsafe<any[]>(`
       SELECT CONSTRAINT_NAME

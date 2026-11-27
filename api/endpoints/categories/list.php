@@ -4,8 +4,9 @@
 $pdo = getDbConnection();
 $user = requireAuth();
 $userId = $user['userId'];
-// Kolom parent_id mungkin belum ada di DB lama; endpoint tetap berjalan tanpa hierarki
+// Kolom parent_id/sort_order mungkin belum ada di DB lama; endpoint tetap berjalan
 $hasHierarchy = ensureCategoryParentColumn($pdo);
+$hasSortOrder = ensureCategorySortOrderColumn($pdo);
 
 // Jumlah subkategori per kategori induk
 $childCountMap = getCategoryChildCountMap($pdo, $userId, $hasHierarchy);
@@ -30,7 +31,16 @@ if ($parentFilter !== null) {
     }
 }
 
-$orderSql = $hasHierarchy ? "c.parent_id IS NOT NULL ASC, c.name ASC" : "c.name ASC";
+$orderParts = [];
+if ($hasHierarchy) {
+    $orderParts[] = "c.parent_id IS NOT NULL ASC";
+}
+if ($hasSortOrder) {
+    $orderParts[] = "c.sort_order ASC";
+}
+$orderParts[] = "c.name ASC";
+$orderParts[] = "c.id ASC";
+$orderSql = implode(", ", $orderParts);
 
 if ($withCount) {
     $sql = "SELECT c.*, COUNT(t.id) as transaction_count

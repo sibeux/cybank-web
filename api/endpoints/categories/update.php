@@ -5,6 +5,7 @@ $pdo = getDbConnection();
 $user = requireAuth();
 $userId = $user['userId'];
 $hasHierarchy = ensureCategoryParentColumn($pdo);
+$hasSortOrder = ensureCategorySortOrderColumn($pdo);
 
 $input = getJsonInput();
 $id = intval($input['id'] ?? ($_GET['id'] ?? 0));
@@ -56,6 +57,11 @@ if ($parentId !== null) {
 
 $updateStmt = $pdo->prepare("UPDATE cybank_categories SET name = ?, type = ?, icon = ?, color = ?, envelope_id = ?, updated_at = NOW() WHERE id = ? AND user_id = ?");
 $updateStmt->execute([$name, $type, $icon, $color, $envelopeId, $id, $userId]);
+
+if ($hasSortOrder && (array_key_exists('sortOrder', $input) || array_key_exists('sort_order', $input))) {
+    $sortOrder = intval($input['sortOrder'] ?? ($input['sort_order'] ?? 0));
+    $pdo->prepare("UPDATE cybank_categories SET sort_order = ? WHERE id = ? AND user_id = ?")->execute([$sortOrder, $id, $userId]);
+}
 
 if ($hasHierarchy) {
     $pdo->prepare("UPDATE cybank_categories SET parent_id = ? WHERE id = ? AND user_id = ?")->execute([$parentId, $id, $userId]);

@@ -6,6 +6,8 @@ export interface CategoryOption {
     type?: string | null;
     parent_id?: number | null;
     parentId?: number | null;
+    sort_order?: number | null;
+    sortOrder?: number | null;
     icon?: string | null;
     color?: string | null;
     parent_name?: string | null;
@@ -20,6 +22,13 @@ export interface CategorySelectGroup<T extends CategoryOption> {
 
 const parentIdOf = (category: CategoryOption) =>
     category.parent_id ?? category.parentId ?? null;
+
+export function compareCategoryOrder<T extends CategoryOption>(a: T, b: T): number {
+    const orderA = a.sortOrder ?? a.sort_order ?? 0;
+    const orderB = b.sortOrder ?? b.sort_order ?? 0;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.name.localeCompare(b.name);
+}
 
 /**
  * Susun kategori menjadi grup siap render untuk <select>.
@@ -50,10 +59,9 @@ export function buildCategorySelectGroups<T extends CategoryOption>(
             const parentId = parentIdOf(category);
             return !parentId || !knownIds.has(parentId);
         })
+        .sort(compareCategoryOrder)
         .map((root) => {
-            const children = (childrenByParent.get(root.id) ?? []).sort((a, b) =>
-                a.name.localeCompare(b.name)
-            );
+            const children = (childrenByParent.get(root.id) ?? []).sort(compareCategoryOrder);
 
             if (children.length === 0) {
                 return { parent: null, items: [root] };
