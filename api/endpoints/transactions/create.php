@@ -35,18 +35,7 @@ try {
     $stmt->execute([$userId, $accountId, $categoryId, $transferToAccountId, $amount, $type, $paymentType, $note, $payee, $labels, $date]);
     $txId = $pdo->lastInsertId();
 
-    if ($type === 'EXPENSE') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-        $stmt->execute([$amount, $accountId]);
-    } elseif ($type === 'INCOME') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$amount, $accountId]);
-    } elseif ($type === 'TRANSFER' && $transferToAccountId) {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-        $stmt->execute([$amount, $accountId]);
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$amount, $transferToAccountId]);
-    }
+    applyTransactionBalanceEffect($pdo, $type, $amount, $accountId, $transferToAccountId, 1);
 
     $pdo->commit();
     jsonResponse(['success' => true, 'data' => ['id' => $txId]], 201);

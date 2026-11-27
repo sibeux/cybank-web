@@ -10,6 +10,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/categories/hierarchy.php';
 require_once __DIR__ . '/categories/color.php';
 require_once __DIR__ . '/categories/format.php';
+require_once __DIR__ . '/transactions/balance.php';
 
 // Urutan pemanggilan penting: header dulu, lalu env, baru Modul lain memakai keduanya.
 sendApiHeaders();

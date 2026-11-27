@@ -56,35 +56,10 @@ try {
     $oldAmount = floatval($oldTx['amount']);
     $oldAccId = intval($oldTx['account_id']);
     $oldTransferId = !empty($oldTx['transfer_to_account_id']) ? intval($oldTx['transfer_to_account_id']) : null;
-
-    if ($oldTx['type'] === 'EXPENSE') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$oldAmount, $oldAccId]);
-    } elseif ($oldTx['type'] === 'INCOME') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-        $stmt->execute([$oldAmount, $oldAccId]);
-    } elseif ($oldTx['type'] === 'TRANSFER') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$oldAmount, $oldAccId]);
-        if ($oldTransferId) {
-            $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-            $stmt->execute([$oldAmount, $oldTransferId]);
-        }
-    }
+    applyTransactionBalanceEffect($pdo, $oldTx['type'], $oldAmount, $oldAccId, $oldTransferId, -1);
 
     // 2. Apply New Transaction Balance Effect
-    if ($type === 'EXPENSE') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-        $stmt->execute([$amount, $accountId]);
-    } elseif ($type === 'INCOME') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$amount, $accountId]);
-    } elseif ($type === 'TRANSFER' && $transferToAccountId) {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-        $stmt->execute([$amount, $accountId]);
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$amount, $transferToAccountId]);
-    }
+    applyTransactionBalanceEffect($pdo, $type, $amount, $accountId, $transferToAccountId, 1);
 
     // 3. Update Transaction Record
     $stmt = $pdo->prepare("

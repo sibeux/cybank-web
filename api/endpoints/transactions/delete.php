@@ -17,20 +17,8 @@ if (!$tx) jsonResponse(['success' => false, 'message' => 'Transaction not found'
 $pdo->beginTransaction();
 try {
     $amount = floatval($tx['amount']);
-    if ($tx['type'] === 'EXPENSE') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$amount, $tx['account_id']]);
-    } elseif ($tx['type'] === 'INCOME') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-        $stmt->execute([$amount, $tx['account_id']]);
-    } elseif ($tx['type'] === 'TRANSFER') {
-        $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$amount, $tx['account_id']]);
-        if (!empty($tx['transfer_to_account_id'])) {
-            $stmt = $pdo->prepare("UPDATE cybank_accounts SET balance = balance - ? WHERE id = ?");
-            $stmt->execute([$amount, $tx['transfer_to_account_id']]);
-        }
-    }
+    $transferToAccountId = !empty($tx['transfer_to_account_id']) ? intval($tx['transfer_to_account_id']) : null;
+    applyTransactionBalanceEffect($pdo, $tx['type'], $amount, intval($tx['account_id']), $transferToAccountId, -1);
 
     $stmt = $pdo->prepare("DELETE FROM cybank_transactions WHERE id = ?");
     $stmt->execute([$id]);
