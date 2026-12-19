@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   experimental: {
+    agentUpgrade: "security",
     // Proxy rewrites di dev berhenti setelah 30 detik dan membatalkan socket ke
     // backend, yang tercetak sebagai "Failed to proxy ... socket hang up".
     // Naikkan batasnya agar respons JSON dari API (termasuk error lambat seperti
