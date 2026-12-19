@@ -72,5 +72,8 @@ model CybankTransaction {
   @@index([accountId])
   @@index([categoryId])
   @@index([transactionDate])
+  @@index([userId, transactionDate], map: "cybank_transactions_user_date_idx")
+  @@index([userId, type, transactionDate], map: "cybank_transactions_user_type_date_idx")
+  @@index([userId, categoryId, transactionDate], map: "cybank_transactions_user_cat_date_idx")
   @@map("cybank_transactions")
 }

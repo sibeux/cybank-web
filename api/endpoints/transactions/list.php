@@ -12,6 +12,7 @@ $offset = ($page - 1) * $limit;
 
 $accountId = isset($_GET['accountId']) && $_GET['accountId'] !== '' ? intval($_GET['accountId']) : null;
 $categoryId = isset($_GET['categoryId']) && $_GET['categoryId'] !== '' ? intval($_GET['categoryId']) : null;
+$uncategorized = isset($_GET['uncategorized']) && ($_GET['uncategorized'] === '1' || $_GET['uncategorized'] === 'true');
 $type = isset($_GET['type']) && $_GET['type'] !== '' ? strtoupper(trim($_GET['type'])) : null;
 $search = isset($_GET['search']) && $_GET['search'] !== '' ? trim($_GET['search']) : null;
 $startDate = $_GET['startDate'] ?? null;
@@ -24,7 +25,9 @@ if ($accountId) {
     $whereSql[] = "t.account_id = ?";
     $params[] = $accountId;
 }
-if ($categoryId) {
+if ($uncategorized) {
+    $whereSql[] = "t.category_id IS NULL";
+} elseif ($categoryId) {
     // Sertakan subkategori saat memfilter berdasarkan kategori induk
     $categoryIds = $hasHierarchy
         ? getCategoryDescendantIds($pdo, $userId, $categoryId)

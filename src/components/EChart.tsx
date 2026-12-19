@@ -9,20 +9,39 @@ import type { EChartsOption } from "echarts";
 
 echarts.use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
+export interface EChartClickParams {
+  componentType?: string;
+  seriesName?: string;
+  name?: string;
+  dataIndex?: number;
+  value?: unknown;
+}
+
 interface EChartProps {
   option: EChartsOption;
   className?: string;
   onSliceHover?: (hovering: boolean) => void;
+  onChartClick?: (params: EChartClickParams) => void;
 }
 
-export default function EChart({ option, className = "w-full h-full", onSliceHover }: EChartProps) {
+export default function EChart({
+  option,
+  className = "w-full h-full",
+  onSliceHover,
+  onChartClick,
+}: EChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.EChartsType | null>(null);
   const hoverRef = useRef(onSliceHover);
+  const clickRef = useRef(onChartClick);
 
   useEffect(() => {
     hoverRef.current = onSliceHover;
   }, [onSliceHover]);
+
+  useEffect(() => {
+    clickRef.current = onChartClick;
+  }, [onChartClick]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -35,6 +54,17 @@ export default function EChart({ option, className = "w-full h-full", onSliceHov
     });
     chart.on("mouseout", () => hoverRef.current?.(false));
     chart.on("globalout", () => hoverRef.current?.(false));
+    chart.on("click", (event) => {
+      if (event.componentType === "series") {
+        clickRef.current?.({
+          componentType: event.componentType,
+          seriesName: event.seriesName,
+          name: event.name,
+          dataIndex: event.dataIndex,
+          value: event.value,
+        });
+      }
+    });
 
     const resizeObserver = new ResizeObserver(() => chart.resize());
     resizeObserver.observe(container);

@@ -1,4 +1,19 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
 import { prisma } from "../src/lib/db";
+
+function splitSqlStatements(sql: string): string[] {
+  const withoutLineComments = sql
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n");
+
+  return withoutLineComments
+    .split(";")
+    .map((stmt) => stmt.trim())
+    .filter((stmt) => stmt.length > 0);
+}
 
 async function applyMigration() {
   console.log("Applying Cybank tables to MariaDB...");
@@ -135,6 +150,9 @@ async function applyMigration() {
         INDEX \`cybank_transactions_account_id_idx\`(\`account_id\`),
         INDEX \`cybank_transactions_category_id_idx\`(\`category_id\`),
         INDEX \`cybank_transactions_transaction_date_idx\`(\`transaction_date\`),
+        INDEX \`cybank_transactions_user_date_idx\`(\`user_id\`, \`transaction_date\`),
+        INDEX \`cybank_transactions_user_type_date_idx\`(\`user_id\`, \`type\`, \`transaction_date\`),
+        INDEX \`cybank_transactions_user_cat_date_idx\`(\`user_id\`, \`category_id\`, \`transaction_date\`),
         PRIMARY KEY (\`id\`)
       ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
     `);
@@ -178,6 +196,80 @@ async function applyMigration() {
         ON DELETE SET NULL ON UPDATE CASCADE;
       `);
       console.log("✓ Added foreign key: category_id -> cybank_categories(id)");
+    }
+
+    // 4. Ensure cybank_migrations history table exists (EF Core style)
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS \`cybank_migrations\` (
+        \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+        \`migration_name\` VARCHAR(255) NOT NULL,
+        \`checksum\` VARCHAR(64) NULL,
+        \`applied_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        \`execution_time_ms\` INTEGER NULL,
+        UNIQUE INDEX \`cybank_migrations_name_key\`(\`migration_name\`),
+        PRIMARY KEY (\`id\`)
+      ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    `);
+    console.log("✓ cybank_migrations history table verified/created.");
+
+    // 5. Run pending SQL migrations from prisma/migrations/*/migration.sql
+    const migrationsDir = path.join(process.cwd(), "prisma", "migrations");
+    if (fs.existsSync(migrationsDir)) {
+      const appliedRows = await prisma.$queryRawUnsafe<
+        Array<{ migration_name: string; checksum: string }>
+      >(`SELECT migration_name, checksum FROM \`cybank_migrations\`;`);
+      const appliedMap = new Map(appliedRows.map((r) => [r.migration_name, r.checksum]));
+
+      const migrationFolders = fs
+        .readdirSync(migrationsDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort();
+
+      for (const name of migrationFolders) {
+        const sqlPath = path.join(migrationsDir, name, "migration.sql");
+        if (!fs.existsSync(sqlPath)) continue;
+
+        const sqlContent = fs.readFileSync(sqlPath, "utf8");
+        const checksum = crypto.createHash("sha256").update(sqlContent).digest("hex");
+
+        if (appliedMap.has(name)) {
+          const prevChecksum = appliedMap.get(name);
+          if (prevChecksum !== checksum) {
+            console.warn(`⚠ Migration already applied but checksum differs: ${name}`);
+          } else {
+            console.log(`↷ Skipped (already applied): ${name}`);
+          }
+          continue;
+        }
+
+        const statements = splitSqlStatements(sqlContent);
+        const start = Date.now();
+        for (const stmt of statements) {
+          try {
+            await prisma.$executeRawUnsafe(stmt);
+          } catch (stmtErr: any) {
+            const msg = String(stmtErr?.message || "");
+            // 1061: Duplicate key name (e.g. index already created on fresh DB or manually)
+            if (msg.includes("Duplicate key name") || msg.includes("1061")) {
+              console.log(`  ↳ Already exists, skipping statement in ${name}`);
+              continue;
+            }
+            throw stmtErr;
+          }
+        }
+        const elapsedMs = Date.now() - start;
+
+        await prisma.$executeRawUnsafe(
+          `INSERT INTO \`cybank_migrations\` (\`migration_name\`, \`checksum\`, \`execution_time_ms\`)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE \`checksum\` = VALUES(\`checksum\`);`,
+          name,
+          checksum,
+          elapsedMs
+        );
+        console.log(`✓ Applied migration: ${name} (${elapsedMs}ms)`);
+      }
     }
 
     console.log("🎉 All Cybank tables safely created in MariaDB!");

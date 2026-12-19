@@ -3,7 +3,10 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { apiFetch } from "@/lib/api";
 import type { EChartsOption } from "echarts";
-import EChart from "@/components/EChart";
+import EChart, { type EChartClickParams } from "@/components/EChart";
+import ChartTransactionsModal, {
+  type ChartTransactionSelection,
+} from "@/components/ChartTransactionsModal";
 import {
   BarChart3,
   TrendingUp,
@@ -131,6 +134,7 @@ export default function CashflowCharts({
   const [loading, setLoading] = useState(false);
   const [isDark, setIsDark] = useState(true);
   const [isHoveringDoughnut, setIsHoveringDoughnut] = useState(false);
+  const [chartSelection, setChartSelection] = useState<ChartTransactionSelection | null>(null);
 
   // Periode selection state (mirrors the transaction history date filter)
   const todayStr = useMemo(() => toISODate(new Date()), []);
@@ -341,6 +345,64 @@ export default function CashflowCharts({
   const categories = data?.categories || EMPTY_CATEGORIES;
   const summary = data?.summary || { totalIncome: 0, totalExpense: 0, net: 0, savingsRate: 0 };
 
+  const openCategoryDetail = useCallback(
+    (category: AnalyticsCategoryItem) => {
+      setChartSelection({
+        kind: "category",
+        title: category.name,
+        color: category.color,
+        startDate,
+        endDate,
+        type: "EXPENSE",
+        categoryId: category.id,
+      });
+    },
+    [startDate, endDate]
+  );
+
+  const handleTrendChartClick = useCallback(
+    (params: EChartClickParams) => {
+      if (typeof params.dataIndex !== "number") return;
+      const item = trend[params.dataIndex];
+      if (!item) return;
+
+      let periodStart = item.period;
+      let periodEnd = item.period;
+      if (item.period.length === 7) {
+        const lastDay = daysInMonthOf(item.period);
+        periodStart = `${item.period}-01`;
+        periodEnd = `${item.period}-${String(lastDay).padStart(2, "0")}`;
+      }
+
+      const type =
+        params.seriesName === "Income"
+          ? "INCOME"
+          : params.seriesName === "Expense"
+          ? "EXPENSE"
+          : "ALL";
+
+      setChartSelection({
+        kind: "trend",
+        title: item.label,
+        color: type === "INCOME" ? "#10b981" : type === "EXPENSE" ? "#f43f5e" : "#6366f1",
+        startDate: periodStart,
+        endDate: periodEnd,
+        type,
+      });
+    },
+    [trend]
+  );
+
+  const handleDoughnutClick = useCallback(
+    (params: EChartClickParams) => {
+      if (typeof params.dataIndex !== "number") return;
+      const category = categories[params.dataIndex];
+      if (!category) return;
+      openCategoryDetail(category);
+    },
+    [categories, openCategoryDetail]
+  );
+
   // Theme-aware colors
   const textColor = isDark ? "#94a3b8" : "#64748b";
   const gridColor = isDark ? "rgba(51, 65, 85, 0.45)" : "rgba(226, 232, 240, 0.8)";
@@ -505,7 +567,7 @@ export default function CashflowCharts({
             )}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Visualization of income, expense, and savings trends (Powered by ECharts)
+            Visualization of income, expense, and savings trends (Click chart to view transactions)
           </p>
         </div>
 
@@ -872,7 +934,7 @@ export default function CashflowCharts({
               No transaction data for this time range.
             </div>
           ) : (
-            <EChart option={trendChartOptions} />
+            <EChart option={trendChartOptions} onChartClick={handleTrendChartClick} />
           )}
         </div>
       ) : (
@@ -888,7 +950,11 @@ export default function CashflowCharts({
                 <div className="text-slate-400 text-sm">No expenses yet</div>
               ) : (
                 <>
-                  <EChart option={doughnutOptions} onSliceHover={setDoughnutHover} />
+                  <EChart
+                    option={doughnutOptions}
+                    onSliceHover={setDoughnutHover}
+                    onChartClick={handleDoughnutClick}
+                  />
 
                   {/* Center Info Overlay - fades out on hover so the built-in tooltip stays readable */}
                   <div
@@ -919,9 +985,12 @@ export default function CashflowCharts({
               </div>
             ) : (
               categories.slice(0, 6).map((c, i) => (
-                <div
-                  key={i}
-                  className="p-2.5 rounded-2xl bg-slate-50/70 border border-slate-200/60 dark:bg-slate-950/60 dark:border-slate-800/60 space-y-1.5 transition hover:bg-slate-100 dark:hover:bg-slate-800/80"
+                <button
+                  key={c.id ?? `uncat-${i}`}
+                  type="button"
+                  onClick={() => openCategoryDetail(c)}
+                  className="w-full text-left p-2.5 rounded-2xl bg-slate-50/70 border border-slate-200/60 dark:bg-slate-950/60 dark:border-slate-800/60 space-y-1.5 transition hover:bg-slate-100 hover:border-slate-300 dark:hover:bg-slate-800/80 dark:hover:border-slate-700 cursor-pointer"
+                  title={`View ${c.name} transactions`}
                 >
                   <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
@@ -950,12 +1019,25 @@ export default function CashflowCharts({
                       }}
                     />
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>
         </div>
       )}
+
+      <ChartTransactionsModal
+        key={
+          chartSelection
+            ? `${chartSelection.kind}-${chartSelection.categoryId ?? "none"}-${chartSelection.startDate}-${chartSelection.endDate}-${chartSelection.type}`
+            : "closed"
+        }
+        selection={chartSelection}
+        onClose={() => setChartSelection(null)}
+        hideAmount={hideAmount}
+        formatRupiah={formatRupiah}
+        refreshKey={refreshKey}
+      />
     </div>
   );
 }
