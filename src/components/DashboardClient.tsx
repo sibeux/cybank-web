@@ -795,8 +795,8 @@ export default function DashboardClient({
       {/* Top Header */}
       <header className="border-b border-slate-200 bg-white/80 dark:border-slate-800 dark:bg-slate-900/80 backdrop-blur sticky top-0 z-30 transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-linear-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+          <Link href="/" className="flex items-center gap-3 group" title="Back to landing page">
+            <div className="w-10 h-10 rounded-xl bg-linear-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition-transform duration-200">
               <Wallet className="w-5 h-5 text-slate-950 font-bold" />
             </div>
             <div>
@@ -805,7 +805,7 @@ export default function DashboardClient({
               </h1>
               <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400">Personal Cashflow Ledger</p>
             </div>
-          </div>
+          </Link>
 
           {/* SPA Navigation Switcher */}
           <div className="hidden md:flex items-center rounded-2xl border border-slate-200 bg-slate-100/80 dark:border-slate-800 dark:bg-slate-950/80 p-1 text-xs font-semibold shadow-inner">

@@ -1973,8 +1973,8 @@ export default function LandingPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 mb-12">
             {/* Brand column */}
             <div className="lg:col-span-2 space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-sm">
+              <Link href="/" className="inline-flex items-center gap-3 group" title="Back to top">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform duration-200">
                   <Wallet className="w-4 h-4 text-white" />
                 </div>
                 <div>
@@ -1983,7 +1983,7 @@ export default function LandingPage() {
                     v0.1.0
                   </span>
                 </div>
-              </div>
+              </Link>
               <p className="text-slate-500 leading-relaxed text-xs max-w-sm">
                 Enterprise-grade personal cashflow ledger and portfolio tracking application built for speed, transparency, and single-source-of-truth reliability.
               </p>
