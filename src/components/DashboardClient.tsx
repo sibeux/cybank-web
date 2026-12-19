@@ -1873,6 +1873,7 @@ export default function DashboardClient({
         accounts={accounts}
         categories={initialData.categories}
         formatRupiah={formatRupiah}
+        hideAmount={hideAmount}
         onSuccess={handleUpdateTransactionSuccess}
       />
 

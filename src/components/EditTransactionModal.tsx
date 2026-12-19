@@ -54,6 +54,7 @@ interface EditTransactionModalProps {
     color?: string | null;
   }>;
   formatRupiah: (val: number) => string;
+  hideAmount?: boolean;
   onSuccess: (updatedTx: TransactionItem, accounts?: AccountItem[], newTotalBalance?: number) => void;
 }
 
@@ -64,8 +65,10 @@ export default function EditTransactionModal({
   accounts,
   categories,
   formatRupiah,
+  hideAmount = false,
   onSuccess,
 }: EditTransactionModalProps) {
+  const formatBalance = (val: number) => (hideAmount ? "Rp ••••••" : formatRupiah(val));
   const [txType, setTxType] = useState<"EXPENSE" | "INCOME" | "TRANSFER">("EXPENSE");
   const [amount, setAmount] = useState("");
   const [accountId, setAccountId] = useState("");
@@ -360,7 +363,7 @@ export default function EditTransactionModal({
                   >
                     {accounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.name} ({formatRupiah(acc.balance)})
+                        {acc.name} ({formatBalance(acc.balance)})
                       </option>
                     ))}
                   </select>
@@ -380,7 +383,7 @@ export default function EditTransactionModal({
                       .filter((acc) => String(acc.id) !== String(accountId))
                       .map((acc) => (
                         <option key={acc.id} value={acc.id}>
-                          {acc.name} ({formatRupiah(acc.balance)})
+                          {acc.name} ({formatBalance(acc.balance)})
                         </option>
                       ))}
                   </select>
@@ -414,7 +417,7 @@ export default function EditTransactionModal({
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} ({formatRupiah(acc.balance)})
+                      {acc.name} ({formatBalance(acc.balance)})
                     </option>
                   ))}
                 </select>
