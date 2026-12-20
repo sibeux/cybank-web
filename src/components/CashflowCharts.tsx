@@ -7,6 +7,7 @@ import EChart, { type EChartClickParams } from "@/components/EChart";
 import ChartTransactionsModal, {
   type ChartTransactionSelection,
 } from "@/components/ChartTransactionsModal";
+import AllCategoriesModal from "@/components/AllCategoriesModal";
 import {
   BarChart3,
   TrendingUp,
@@ -19,6 +20,8 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+
+const TOP_CATEGORY_LIMIT = 7;
 
 export interface AnalyticsTrendItem {
   period: string;
@@ -134,6 +137,7 @@ export default function CashflowCharts({
   const [loading, setLoading] = useState(false);
   const [isDark, setIsDark] = useState(true);
   const [isHoveringDoughnut, setIsHoveringDoughnut] = useState(false);
+  const [isAllCategoriesOpen, setIsAllCategoriesOpen] = useState(false);
   const [chartSelection, setChartSelection] = useState<ChartTransactionSelection | null>(null);
 
   // Periode selection state (mirrors the transaction history date filter)
@@ -345,6 +349,54 @@ export default function CashflowCharts({
   const categories = data?.categories || EMPTY_CATEGORIES;
   const summary = data?.summary || { totalIncome: 0, totalExpense: 0, net: 0, savingsRate: 0 };
 
+  // Group categories beyond TOP_CATEGORY_LIMIT into a single "Others" bucket
+  // only when there are 2+ remaining categories (no point wrapping a single item).
+  const { topCategories, otherCategories, otherTotal, otherPercentage, hasOtherBucket } = useMemo(() => {
+    const hasOthers = categories.length > TOP_CATEGORY_LIMIT + 1;
+    if (!hasOthers) {
+      return {
+        topCategories: categories,
+        otherCategories: EMPTY_CATEGORIES,
+        otherTotal: 0,
+        otherPercentage: 0,
+        hasOtherBucket: false,
+      };
+    }
+    const top = categories.slice(0, TOP_CATEGORY_LIMIT);
+    const rest = categories.slice(TOP_CATEGORY_LIMIT);
+    const total = rest.reduce((sum, item) => sum + item.total, 0);
+    const pct = summary.totalExpense > 0 ? Math.round((total / summary.totalExpense) * 1000) / 10 : 0;
+    return {
+      topCategories: top,
+      otherCategories: rest,
+      otherTotal: total,
+      otherPercentage: pct,
+      hasOtherBucket: true,
+    };
+  }, [categories, summary.totalExpense]);
+
+  const othersColor = isDark ? "#475569" : "#94a3b8";
+
+  const doughnutSlices = useMemo(() => {
+    const base = (hasOtherBucket ? topCategories : categories).map((category) => ({
+      ...category,
+      isOthers: false,
+    }));
+    if (hasOtherBucket) {
+      base.push({
+        id: null,
+        name: `Others (${otherCategories.length})`,
+        color: othersColor,
+        total: otherTotal,
+        percentage: otherPercentage,
+        isOthers: true,
+      });
+    }
+    return base;
+  }, [hasOtherBucket, topCategories, categories, otherCategories.length, othersColor, otherTotal, otherPercentage]);
+
+  const visibleCategories = hasOtherBucket ? topCategories : categories;
+
   const openCategoryDetail = useCallback(
     (category: AnalyticsCategoryItem) => {
       setChartSelection({
@@ -396,11 +448,15 @@ export default function CashflowCharts({
   const handleDoughnutClick = useCallback(
     (params: EChartClickParams) => {
       if (typeof params.dataIndex !== "number") return;
-      const category = categories[params.dataIndex];
-      if (!category) return;
-      openCategoryDetail(category);
+      const slice = doughnutSlices[params.dataIndex];
+      if (!slice) return;
+      if (slice.isOthers) {
+        setIsAllCategoriesOpen(true);
+        return;
+      }
+      openCategoryDetail(slice);
     },
-    [categories, openCategoryDetail]
+    [doughnutSlices, openCategoryDetail]
   );
 
   // Theme-aware colors
@@ -525,12 +581,15 @@ export default function CashflowCharts({
       borderWidth: 1,
       textStyle: { color: tooltipBodyColor, fontSize: 11 },
       formatter: (param: unknown) => {
-        const point = param as { name?: string; value?: number };
+        const point = param as { name?: string; value?: number; dataIndex?: number };
         const value = Number(point.value || 0);
         const percentage = summary.totalExpense > 0
           ? ((value / summary.totalExpense) * 100).toFixed(1)
           : "0";
-        return `${point.name || ""}: ${hideAmount ? "Rp \u2022\u2022\u2022\u2022\u2022\u2022" : formatRupiah(value)} \u00b7 ${percentage}% of total outflow`;
+        const amountText = hideAmount ? "Rp \u2022\u2022\u2022\u2022\u2022\u2022" : formatRupiah(value);
+        const slice = typeof point.dataIndex === "number" ? doughnutSlices[point.dataIndex] : undefined;
+        const hint = slice?.isOthers ? "\nClick to view other categories" : "";
+        return `${point.name || ""}: ${amountText} \u00b7 ${percentage}% of total outflow${hint}`;
       },
     },
     series: [{
@@ -542,13 +601,13 @@ export default function CashflowCharts({
       labelLine: { show: false },
       itemStyle: { borderColor: isDark ? "#0f172a" : "#ffffff", borderWidth: 2 },
       emphasis: { scale: true, scaleSize: 12 },
-      data: categories.slice(0, 8).map((category) => ({
-        name: category.name,
-        value: category.total,
-        itemStyle: { color: category.color },
+      data: doughnutSlices.map((slice) => ({
+        name: slice.name,
+        value: slice.total,
+        itemStyle: { color: slice.color },
       })),
     }],
-  }), [categories, isDark, tooltipBg, tooltipBodyColor, tooltipBorder, hideAmount, formatRupiah, summary.totalExpense]);
+  }), [doughnutSlices, isDark, tooltipBg, tooltipBodyColor, tooltipBorder, hideAmount, formatRupiah, summary.totalExpense]);
 
   return (
     <div className="rounded-3xl bg-white border border-slate-200 dark:bg-slate-900/80 dark:border-slate-800 shadow-sm p-5 sm:p-6 space-y-6 transition">
@@ -984,47 +1043,104 @@ export default function CashflowCharts({
                 No category expense data yet.
               </div>
             ) : (
-              categories.slice(0, 6).map((c, i) => (
-                <button
-                  key={c.id ?? `uncat-${i}`}
-                  type="button"
-                  onClick={() => openCategoryDetail(c)}
-                  className="w-full text-left p-2.5 rounded-2xl bg-slate-50/70 border border-slate-200/60 dark:bg-slate-950/60 dark:border-slate-800/60 space-y-1.5 transition hover:bg-slate-100 hover:border-slate-300 dark:hover:bg-slate-800/80 dark:hover:border-slate-700 cursor-pointer"
-                  title={`View ${c.name} transactions`}
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: c.color }}
+              <>
+                {visibleCategories.map((c, i) => (
+                  <button
+                    key={c.id ?? `uncat-${i}`}
+                    type="button"
+                    onClick={() => openCategoryDetail(c)}
+                    className="w-full text-left p-2.5 rounded-2xl bg-slate-50/70 border border-slate-200/60 dark:bg-slate-950/60 dark:border-slate-800/60 space-y-1.5 transition hover:bg-slate-100 hover:border-slate-300 dark:hover:bg-slate-800/80 dark:hover:border-slate-700 cursor-pointer"
+                    title={`View ${c.name} transactions`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: c.color }}
+                        />
+                        <span className="truncate max-w-[180px]">{c.name}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {hideAmount ? "Rp •••••" : formatRupiah(c.total)}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 w-12 text-right font-semibold">
+                          {c.percentage}%
+                        </span>
+                      </div>
+                    </div>
+                    {/* Progress bar */}
+                    <div className="w-full h-2 rounded-full bg-slate-200/60 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${Math.min(c.percentage, 100)}%`,
+                          backgroundColor: c.color,
+                        }}
                       />
-                      <span className="truncate max-w-[180px]">{c.name}</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900 dark:text-white">
-                        {hideAmount ? "Rp •••••" : formatRupiah(c.total)}
-                      </span>
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 w-12 text-right font-semibold">
-                        {c.percentage}%
-                      </span>
+                  </button>
+                ))}
+
+                {hasOtherBucket && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAllCategoriesOpen(true)}
+                    className="w-full text-left p-2.5 rounded-2xl bg-slate-50/40 border border-dashed border-slate-300 dark:bg-slate-950/40 dark:border-slate-700 space-y-1.5 transition hover:bg-slate-100 hover:border-slate-400 dark:hover:bg-slate-800/60 dark:hover:border-slate-600 cursor-pointer"
+                    title="View other categories"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2 font-semibold text-slate-600 dark:text-slate-300">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: othersColor }}
+                        />
+                        <span>Others ({otherCategories.length} categories)</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-700 dark:text-slate-200">
+                          {hideAmount ? "Rp •••••" : formatRupiah(otherTotal)}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 w-12 text-right font-semibold">
+                          {otherPercentage}%
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  {/* Progress bar */}
-                  <div className="w-full h-2 rounded-full bg-slate-200/60 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.min(c.percentage, 100)}%`,
-                        backgroundColor: c.color,
-                      }}
-                    />
-                  </div>
-                </button>
-              ))
+                    <div className="w-full h-2 rounded-full bg-slate-200/60 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${Math.min(otherPercentage, 100)}%`,
+                          backgroundColor: othersColor,
+                        }}
+                      />
+                    </div>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
       )}
+
+      <AllCategoriesModal
+        isOpen={isAllCategoriesOpen}
+        onClose={() => setIsAllCategoriesOpen(false)}
+        categories={otherCategories}
+        startRank={TOP_CATEGORY_LIMIT + 1}
+        title="Other Expense Categories"
+        totalLabel="Others Total"
+        totalAmount={otherTotal}
+        totalPercentage={otherPercentage}
+        startDate={startDate}
+        endDate={endDate}
+        hideAmount={hideAmount}
+        formatRupiah={formatRupiah}
+        onSelectCategory={(category) => {
+          setIsAllCategoriesOpen(false);
+          openCategoryDetail(category);
+        }}
+      />
 
       <ChartTransactionsModal
         key={
