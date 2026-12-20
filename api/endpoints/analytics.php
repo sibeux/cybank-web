@@ -144,8 +144,9 @@ foreach ($trendMap as $period => $data) {
     ];
 }
 
-// Category breakdown
-$stmt = $pdo->prepare("
+// Category breakdown helper (shared for EXPENSE and INCOME)
+$colorPalette = ["#10b981", "#f43f5e", "#6366f1", "#f59e0b", "#8b5cf6", "#06b6d4", "#ec4899", "#3b82f6", "#14b8a6", "#f97316"];
+$catStmt = $pdo->prepare("
     SELECT 
         t.category_id,
         COALESCE(c.name, 'Lain-lain') as cat_name,
@@ -154,26 +155,31 @@ $stmt = $pdo->prepare("
     FROM cybank_transactions t
     LEFT JOIN cybank_categories c ON t.category_id = c.id
     LEFT JOIN cybank_categories pc ON c.parent_id = pc.id
-    WHERE t.user_id = ? AND t.type = 'EXPENSE' AND t.transaction_date BETWEEN ? AND ?
+    WHERE t.user_id = ? AND t.type = ? AND t.transaction_date BETWEEN ? AND ?
     GROUP BY t.category_id, c.name, c.color, pc.color
     ORDER BY total DESC
 ");
-$stmt->execute([$userId, $sDateStr, $eDateStr]);
-$catRows = $stmt->fetchAll();
 
-$colorPalette = ["#10b981", "#f43f5e", "#6366f1", "#f59e0b", "#8b5cf6", "#06b6d4", "#ec4899", "#3b82f6", "#14b8a6", "#f97316"];
-$categories = [];
-foreach ($catRows as $idx => $cr) {
-    $amt = floatval($cr['total']);
-    $pct = $totalExpense > 0 ? round(($amt / $totalExpense) * 100, 1) : 0;
-    $categories[] = [
-        'id' => $cr['category_id'] ? intval($cr['category_id']) : null,
-        'name' => $cr['cat_name'],
-        'color' => $cr['cat_color'] ?: $colorPalette[$idx % count($colorPalette)],
-        'total' => $amt,
-        'percentage' => $pct
-    ];
-}
+$buildCategories = function (string $txType, float $grandTotal) use ($catStmt, $userId, $sDateStr, $eDateStr, $colorPalette) {
+    $catStmt->execute([$userId, $txType, $sDateStr, $eDateStr]);
+    $catRows = $catStmt->fetchAll();
+    $result = [];
+    foreach ($catRows as $idx => $cr) {
+        $amt = floatval($cr['total']);
+        $pct = $grandTotal > 0 ? round(($amt / $grandTotal) * 100, 1) : 0;
+        $result[] = [
+            'id' => $cr['category_id'] ? intval($cr['category_id']) : null,
+            'name' => $cr['cat_name'],
+            'color' => $cr['cat_color'] ?: $colorPalette[$idx % count($colorPalette)],
+            'total' => $amt,
+            'percentage' => $pct
+        ];
+    }
+    return $result;
+};
+
+$categories = $buildCategories('EXPENSE', $totalExpense);
+$incomeCategories = $buildCategories('INCOME', $totalIncome);
 
 jsonResponse([
     'success' => true,
@@ -190,6 +196,7 @@ jsonResponse([
             'savingsRate' => $totalIncome > 0 ? round((($totalIncome - $totalExpense) / $totalIncome) * 100, 1) : 0
         ],
         'trend' => $trend,
-        'categories' => $categories
+        'categories' => $categories,
+        'incomeCategories' => $incomeCategories
     ]
 ]);

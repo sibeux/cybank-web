@@ -53,6 +53,7 @@ export interface AnalyticsData {
   };
   trend: AnalyticsTrendItem[];
   categories: AnalyticsCategoryItem[];
+  incomeCategories?: AnalyticsCategoryItem[];
 }
 
 const EMPTY_TREND: AnalyticsTrendItem[] = [];
@@ -133,6 +134,7 @@ export default function CashflowCharts({
   const [dateMode, setDateMode] = useState<ChartDateMode>(defaultDateMode);
   const [chartType, setChartType] = useState<"bar" | "area">("bar");
   const [activeTab, setActiveTab] = useState<"cashflow" | "category">(defaultTab);
+  const [categoryType, setCategoryType] = useState<"EXPENSE" | "INCOME">("EXPENSE");
   const [data, setData] = useState<AnalyticsData | null>(initialAnalytics || null);
   const [loading, setLoading] = useState(false);
   const [isDark, setIsDark] = useState(true);
@@ -346,8 +348,12 @@ export default function CashflowCharts({
   }, [startDate, endDate, refreshKey, syncTick]);
 
   const trend = data?.trend || EMPTY_TREND;
-  const categories = data?.categories || EMPTY_CATEGORIES;
   const summary = data?.summary || { totalIncome: 0, totalExpense: 0, net: 0, savingsRate: 0 };
+  const isIncomeView = categoryType === "INCOME";
+  const categories = isIncomeView
+    ? data?.incomeCategories || EMPTY_CATEGORIES
+    : data?.categories || EMPTY_CATEGORIES;
+  const activeTotal = isIncomeView ? summary.totalIncome : summary.totalExpense;
 
   // Group categories beyond TOP_CATEGORY_LIMIT into a single "Others" bucket
   // only when there are 2+ remaining categories (no point wrapping a single item).
@@ -365,7 +371,7 @@ export default function CashflowCharts({
     const top = categories.slice(0, TOP_CATEGORY_LIMIT);
     const rest = categories.slice(TOP_CATEGORY_LIMIT);
     const total = rest.reduce((sum, item) => sum + item.total, 0);
-    const pct = summary.totalExpense > 0 ? Math.round((total / summary.totalExpense) * 1000) / 10 : 0;
+    const pct = activeTotal > 0 ? Math.round((total / activeTotal) * 1000) / 10 : 0;
     return {
       topCategories: top,
       otherCategories: rest,
@@ -373,7 +379,7 @@ export default function CashflowCharts({
       otherPercentage: pct,
       hasOtherBucket: true,
     };
-  }, [categories, summary.totalExpense]);
+  }, [categories, activeTotal]);
 
   const othersColor = isDark ? "#475569" : "#94a3b8";
 
@@ -405,11 +411,11 @@ export default function CashflowCharts({
         color: category.color,
         startDate,
         endDate,
-        type: "EXPENSE",
+        type: categoryType,
         categoryId: category.id,
       });
     },
-    [startDate, endDate]
+    [startDate, endDate, categoryType]
   );
 
   const handleTrendChartClick = useCallback(
@@ -583,13 +589,14 @@ export default function CashflowCharts({
       formatter: (param: unknown) => {
         const point = param as { name?: string; value?: number; dataIndex?: number };
         const value = Number(point.value || 0);
-        const percentage = summary.totalExpense > 0
-          ? ((value / summary.totalExpense) * 100).toFixed(1)
+        const percentage = activeTotal > 0
+          ? ((value / activeTotal) * 100).toFixed(1)
           : "0";
         const amountText = hideAmount ? "Rp \u2022\u2022\u2022\u2022\u2022\u2022" : formatRupiah(value);
         const slice = typeof point.dataIndex === "number" ? doughnutSlices[point.dataIndex] : undefined;
+        const flowLabel = isIncomeView ? "inflow" : "outflow";
         const hint = slice?.isOthers ? "\nClick to view other categories" : "";
-        return `${point.name || ""}: ${amountText} \u00b7 ${percentage}% of total outflow${hint}`;
+        return `${point.name || ""}: ${amountText} \u00b7 ${percentage}% of total ${flowLabel}${hint}`;
       },
     },
     series: [{
@@ -607,25 +614,25 @@ export default function CashflowCharts({
         itemStyle: { color: slice.color },
       })),
     }],
-  }), [doughnutSlices, isDark, tooltipBg, tooltipBodyColor, tooltipBorder, hideAmount, formatRupiah, summary.totalExpense]);
+  }), [doughnutSlices, isDark, tooltipBg, tooltipBodyColor, tooltipBorder, hideAmount, formatRupiah, activeTotal, isIncomeView]);
 
   return (
-    <div className="rounded-3xl bg-white border border-slate-200 dark:bg-slate-900/80 dark:border-slate-800 shadow-sm p-5 sm:p-6 space-y-6 transition">
+    <div className="rounded-3xl bg-white border border-slate-200 dark:bg-slate-900/80 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4 transition">
       {/* Top Controls Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <span className="p-1.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <BarChart3 className="w-4 h-4" />
             </span>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight">
               Cashflow Charts & Analytics
             </h2>
             {loading && (
               <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
             )}
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Visualization of income, expense, and savings trends (Click chart to view transactions)
           </p>
         </div>
@@ -660,8 +667,8 @@ export default function CashflowCharts({
             </button>
           </div>
 
-          {/* Chart Type (Bar / Area) only when activeTab is cashflow */}
-          {activeTab === "cashflow" && (
+          {/* Chart Type (Bar / Area) for cashflow, In / Out switch for category */}
+          {activeTab === "cashflow" ? (
             <div className="flex w-full sm:w-auto rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-950 p-0.5 text-xs font-semibold">
               <button
                 type="button"
@@ -686,6 +693,53 @@ export default function CashflowCharts({
                 title="Smooth Area Trend View"
               >
                 Area
+              </button>
+            </div>
+          ) : (
+            <div
+              role="group"
+              aria-label="Category flow type"
+              className="relative flex w-full sm:w-auto items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 dark:bg-slate-950 dark:border-slate-800 select-none"
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-lg shadow-sm transition-all duration-300 ease-out ${
+                  isIncomeView
+                    ? "translate-x-full bg-emerald-500"
+                    : "translate-x-0 bg-rose-500"
+                }`}
+              />
+              <button
+                type="button"
+                aria-pressed={!isIncomeView}
+                onClick={() => {
+                  setCategoryType("EXPENSE");
+                  setDoughnutHover(false);
+                }}
+                className={`relative z-10 flex flex-1 sm:flex-none items-center justify-center gap-1 sm:w-16 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors duration-300 cursor-pointer ${
+                  !isIncomeView
+                    ? "text-white"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5" />
+                <span>Out</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={isIncomeView}
+                onClick={() => {
+                  setCategoryType("INCOME");
+                  setDoughnutHover(false);
+                }}
+                className={`relative z-10 flex flex-1 sm:flex-none items-center justify-center gap-1 sm:w-16 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors duration-300 cursor-pointer ${
+                  isIncomeView
+                    ? "text-white"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                <span>In</span>
               </button>
             </div>
           )}
@@ -938,33 +992,33 @@ export default function CashflowCharts({
       </div>
 
       {/* Summary KPI Badges for Current Period */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-2xl bg-emerald-500/5 border border-emerald-500/15 dark:bg-emerald-500/10 dark:border-emerald-500/20">
-          <div className="flex items-center justify-between text-xs font-medium text-emerald-700 dark:text-emerald-400">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="px-3 py-2.5 rounded-2xl bg-emerald-500/5 border border-emerald-500/15 dark:bg-emerald-500/10 dark:border-emerald-500/20">
+          <div className="flex items-center justify-between text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
             <span>Income</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </div>
-          <div className="text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+          <div className="text-sm sm:text-base font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
             {hideAmount ? "Rp ••••••" : formatRupiah(summary.totalIncome)}
           </div>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-rose-500/5 border border-rose-500/15 dark:bg-rose-500/10 dark:border-rose-500/20">
-          <div className="flex items-center justify-between text-xs font-medium text-rose-700 dark:text-rose-400">
+        <div className="px-3 py-2.5 rounded-2xl bg-rose-500/5 border border-rose-500/15 dark:bg-rose-500/10 dark:border-rose-500/20">
+          <div className="flex items-center justify-between text-[11px] font-medium text-rose-700 dark:text-rose-400">
             <span>Expense</span>
             <ArrowDownLeft className="w-3.5 h-3.5" />
           </div>
-          <div className="text-base sm:text-lg font-bold text-rose-600 dark:text-rose-400 mt-1">
+          <div className="text-sm sm:text-base font-bold text-rose-600 dark:text-rose-400 mt-0.5">
             {hideAmount ? "Rp ••••••" : formatRupiah(summary.totalExpense)}
           </div>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 dark:bg-slate-950/70 dark:border-slate-800/80">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 dark:bg-slate-950/70 dark:border-slate-800/80">
+          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
             Net Cashflow
           </div>
           <div
-            className={`text-base sm:text-lg font-bold mt-1 ${
+            className={`text-sm sm:text-base font-bold mt-0.5 ${
               summary.net >= 0
                 ? "text-emerald-600 dark:text-emerald-400"
                 : "text-rose-600 dark:text-rose-400"
@@ -974,12 +1028,12 @@ export default function CashflowCharts({
           </div>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 dark:bg-slate-950/70 dark:border-slate-800/80">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 dark:bg-slate-950/70 dark:border-slate-800/80">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
             <span>Savings Rate</span>
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
           </div>
-          <div className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-1">
+          <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-white mt-0.5">
             {summary.savingsRate}%
           </div>
         </div>
@@ -987,7 +1041,7 @@ export default function CashflowCharts({
 
       {/* Main Chart Area */}
       {activeTab === "cashflow" ? (
-        <div className="w-full h-72 sm:h-80 relative select-none">
+        <div className="w-full h-64 md:h-[23rem] relative select-none">
           {trend.length === 0 ? (
             <div className="h-full flex items-center justify-center text-slate-400 text-sm">
               No transaction data for this time range.
@@ -998,49 +1052,53 @@ export default function CashflowCharts({
         </div>
       ) : (
         /* CATEGORY BREAKDOWN TAB (ECHARTS DOUGHNUT + RANKED LIST) */
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-          {/* Doughnut Chart with Center Summary */}
-          <div
-            className="md:col-span-5 flex flex-col items-center justify-center relative select-none"
-            onMouseLeave={() => setDoughnutHover(false)}
-          >
-            <div className="relative aspect-square w-[17rem] max-w-full sm:w-72 lg:w-80 flex items-center justify-center">
-              {categories.length === 0 ? (
-                <div className="text-slate-400 text-sm">No expenses yet</div>
-              ) : (
-                <>
-                  <EChart
-                    option={doughnutOptions}
-                    onSliceHover={setDoughnutHover}
-                    onChartClick={handleDoughnutClick}
-                  />
-
-                  {/* Center Info Overlay - fades out on hover so the built-in tooltip stays readable */}
-                  <div
-                    className={`absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-4 transition-opacity duration-200 ${
-                      isHoveringDoughnut ? "opacity-0" : "opacity-100"
-                    }`}
-                  >
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Total Outflow
-                    </span>
-                    <span className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
-                      {hideAmount ? "Rp ••••••" : formatRupiah(summary.totalExpense)}
-                    </span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {categories.length} Categories
-                    </span>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5 items-center">
+            {/* Doughnut Chart with Center Summary */}
+            <div
+              className="md:col-span-5 flex items-center justify-center relative select-none"
+              onMouseLeave={() => setDoughnutHover(false)}
+            >
+              <div className="relative aspect-square w-60 max-w-full sm:w-72 md:w-80 lg:w-[21.5rem] flex items-center justify-center">
+                {categories.length === 0 ? (
+                  <div className="text-slate-400 text-sm">
+                    {isIncomeView ? "No income yet" : "No expenses yet"}
                   </div>
-                </>
-              )}
-            </div>
-          </div>
+                ) : (
+                  <>
+                    <EChart
+                      option={doughnutOptions}
+                      onSliceHover={setDoughnutHover}
+                      onChartClick={handleDoughnutClick}
+                    />
 
-          {/* Category Ranked Progress List */}
-          <div className="md:col-span-7 space-y-2.5">
+                    {/* Center Info Overlay - fades out on hover so the built-in tooltip stays readable */}
+                    <div
+                      className={`absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-4 transition-opacity duration-200 ${
+                        isHoveringDoughnut ? "opacity-0" : "opacity-100"
+                      }`}
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {isIncomeView ? "Total Inflow" : "Total Outflow"}
+                      </span>
+                      <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
+                        {hideAmount ? "Rp ••••••" : formatRupiah(activeTotal)}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {categories.length} Categories
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Category Ranked Progress List */}
+            <div className="md:col-span-7 md:h-[23rem] overflow-y-auto flex flex-col justify-center space-y-1.5">
             {categories.length === 0 ? (
               <div className="py-8 text-center text-slate-400 text-sm">
-                No category expense data yet.
+                {isIncomeView
+                  ? "No category income data yet."
+                  : "No category expense data yet."}
               </div>
             ) : (
               <>
@@ -1049,7 +1107,7 @@ export default function CashflowCharts({
                     key={c.id ?? `uncat-${i}`}
                     type="button"
                     onClick={() => openCategoryDetail(c)}
-                    className="w-full text-left p-2.5 rounded-2xl bg-slate-50/70 border border-slate-200/60 dark:bg-slate-950/60 dark:border-slate-800/60 space-y-1.5 transition hover:bg-slate-100 hover:border-slate-300 dark:hover:bg-slate-800/80 dark:hover:border-slate-700 cursor-pointer"
+                    className="w-full text-left px-2.5 py-1.5 rounded-xl bg-slate-50/70 border border-slate-200/60 dark:bg-slate-950/60 dark:border-slate-800/60 space-y-1 transition hover:bg-slate-100 hover:border-slate-300 dark:hover:bg-slate-800/80 dark:hover:border-slate-700 cursor-pointer"
                     title={`View ${c.name} transactions`}
                   >
                     <div className="flex items-center justify-between text-xs">
@@ -1070,7 +1128,7 @@ export default function CashflowCharts({
                       </div>
                     </div>
                     {/* Progress bar */}
-                    <div className="w-full h-2 rounded-full bg-slate-200/60 dark:bg-slate-800 overflow-hidden">
+                    <div className="w-full h-1.5 rounded-full bg-slate-200/60 dark:bg-slate-800 overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all duration-300"
                         style={{
@@ -1086,7 +1144,7 @@ export default function CashflowCharts({
                   <button
                     type="button"
                     onClick={() => setIsAllCategoriesOpen(true)}
-                    className="w-full text-left p-2.5 rounded-2xl bg-slate-50/40 border border-dashed border-slate-300 dark:bg-slate-950/40 dark:border-slate-700 space-y-1.5 transition hover:bg-slate-100 hover:border-slate-400 dark:hover:bg-slate-800/60 dark:hover:border-slate-600 cursor-pointer"
+                    className="w-full text-left px-2.5 py-1.5 rounded-xl bg-slate-50/40 border border-dashed border-slate-300 dark:bg-slate-950/40 dark:border-slate-700 space-y-1 transition hover:bg-slate-100 hover:border-slate-400 dark:hover:bg-slate-800/60 dark:hover:border-slate-600 cursor-pointer"
                     title="View other categories"
                   >
                     <div className="flex items-center justify-between text-xs">
@@ -1106,7 +1164,7 @@ export default function CashflowCharts({
                         </span>
                       </div>
                     </div>
-                    <div className="w-full h-2 rounded-full bg-slate-200/60 dark:bg-slate-800 overflow-hidden">
+                    <div className="w-full h-1.5 rounded-full bg-slate-200/60 dark:bg-slate-800 overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all duration-300"
                         style={{
@@ -1119,8 +1177,8 @@ export default function CashflowCharts({
                 )}
               </>
             )}
+            </div>
           </div>
-        </div>
       )}
 
       <AllCategoriesModal
@@ -1128,7 +1186,7 @@ export default function CashflowCharts({
         onClose={() => setIsAllCategoriesOpen(false)}
         categories={otherCategories}
         startRank={TOP_CATEGORY_LIMIT + 1}
-        title="Other Expense Categories"
+        title={isIncomeView ? "Other Income Categories" : "Other Expense Categories"}
         totalLabel="Others Total"
         totalAmount={otherTotal}
         totalPercentage={otherPercentage}
