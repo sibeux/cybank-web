@@ -68,7 +68,6 @@ model CybankTransaction {
   transferToAccount CybankAccount?  @relation("TransferToAccountTransactions", fields: [transferToAccountId], references: [id], onDelete: SetNull)
   category          CybankCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
-  @@index([userId])
   @@index([accountId])
   @@index([categoryId])
   @@index([transactionDate])
