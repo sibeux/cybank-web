@@ -107,6 +107,37 @@ export interface InitialData {
   transactions: TransactionItem[];
 }
 
+function applyTransactionToAccounts(
+  accounts: AccountItem[],
+  transaction: Pick<TransactionItem, "type" | "amount" | "accountId" | "transferToAccountId">,
+  direction: 1 | -1
+): AccountItem[] {
+  const amount = Number(transaction.amount) || 0;
+  const type = transaction.type.toUpperCase();
+
+  return accounts.map((account) => {
+    let balanceDelta = 0;
+    if (transaction.accountId === account.id) {
+      if (type === "EXPENSE" || type === "TRANSFER") balanceDelta -= amount * direction;
+      if (type === "INCOME") balanceDelta += amount * direction;
+    }
+    if (type === "TRANSFER" && transaction.transferToAccountId === account.id) {
+      balanceDelta += amount * direction;
+    }
+
+    if (balanceDelta === 0) return account;
+
+    const isInvestment = account.type.toUpperCase() === "INVESTMENT";
+    return {
+      ...account,
+      balance: Number(account.balance) + balanceDelta,
+      ...(isInvestment
+        ? { investedAmount: Math.max(0, Number(account.investedAmount ?? account.balance) + balanceDelta) }
+        : {}),
+    };
+  });
+}
+
 export type { DateFilterMode };
 export type ViewMode = "dashboard" | "full";
 
@@ -690,17 +721,12 @@ export default function DashboardClient({
             ...prev,
             totalTxCount: prev.totalTxCount + 1,
           }));
-          setAccounts((prev) =>
-            prev.map((acc) => {
-              if (String(acc.id) === String(accountId)) {
-                return { ...acc, balance: acc.balance - delta };
-              }
-              if (String(acc.id) === String(transferToAccountId)) {
-                return { ...acc, balance: acc.balance + delta };
-              }
-              return acc;
-            })
-          );
+          setAccounts((prev) => applyTransactionToAccounts(prev, {
+            type: txType,
+            amount: delta,
+            accountId: parseInt(accountId),
+            transferToAccountId: parseInt(transferToAccountId),
+          }, 1));
         }
 
         setIsAddModalOpen(false);
@@ -726,6 +752,10 @@ export default function DashboardClient({
 
       const json = await res.json();
       if (json.success) {
+        const deletedTransaction = transactions.find((transaction) => transaction.id === id);
+        if (deletedTransaction) {
+          setAccounts((prev) => applyTransactionToAccounts(prev, deletedTransaction, -1));
+        }
         setTransactions((prev) => prev.filter((t) => t.id !== id));
         setTotalFilteredCount((prev) => Math.max(0, prev - 1));
         bumpChartRefresh();
