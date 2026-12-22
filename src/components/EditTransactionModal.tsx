@@ -56,6 +56,11 @@ interface EditTransactionModalProps {
   formatRupiah: (val: number) => string;
   hideAmount?: boolean;
   onSuccess: (updatedTx: TransactionItem, accounts?: AccountItem[], newTotalBalance?: number) => void;
+  /** Apply the edit instantly; returns a rollback used if the background sync fails. */
+  onOptimisticUpdate?: (original: TransactionItem, updated: TransactionItem) => () => void;
+  onError?: (message: string) => void;
+  onSyncStart: () => void;
+  onSyncEnd: () => void;
 }
 
 export default function EditTransactionModal({
@@ -67,6 +72,9 @@ export default function EditTransactionModal({
   formatRupiah,
   hideAmount = false,
   onSuccess,
+  onOptimisticUpdate,
+  onError,  onSyncStart,
+  onSyncEnd,
 }: EditTransactionModalProps) {
   const formatBalance = (val: number) => (hideAmount ? "Rp ••••••" : formatRupiah(val));
   const [txType, setTxType] = useState<"EXPENSE" | "INCOME" | "TRANSFER">("EXPENSE");
@@ -170,29 +178,46 @@ export default function EditTransactionModal({
       return;
     }
 
-    setIsLoading(true);
+    const original = transaction;
+    const payload = {
+      id: original.id,
+      accountId: parseInt(accountId),
+      transferToAccountId: txType === "TRANSFER" ? parseInt(transferToAccountId) : null,
+      categoryId: categoryId ? parseInt(categoryId) : null,
+      amount: parsedAmount,
+      type: txType,
+      paymentType: paymentType || (txType === "TRANSFER" ? "TRANSFER" : "CASH"),
+      payee: payee.trim() || null,
+      note: note.trim() || null,
+      transactionDate: new Date(date).toISOString(),
+    };
+
+    const optimisticTx: TransactionItem = {
+      ...original,
+      amount: parsedAmount,
+      type: txType,
+      paymentType: payload.paymentType,
+      note: payload.note,
+      payee: payload.payee,
+      transactionDate: payload.transactionDate,
+      accountId: payload.accountId,
+      accountName: accounts.find((a) => String(a.id) === accountId)?.name || original.accountName,
+      transferToAccountId: payload.transferToAccountId,
+      transferToAccountName: txType === "TRANSFER" ? accounts.find((a) => String(a.id) === transferToAccountId)?.name || null : null,
+      categoryId: payload.categoryId,
+      categoryName: categories.find((c) => String(c.id) === categoryId)?.name || (txType === "TRANSFER" ? "Transfer" : "General"),
+    };
+
+    // Optimistic: update the list instantly and close; the API syncs in background.
+    const rollback = onOptimisticUpdate?.(original, optimisticTx);
+    if (rollback) onClose();
+    else setIsLoading(true);
+    onSyncStart();
 
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-
-      const payload = {
-        id: transaction.id,
-        accountId: parseInt(accountId),
-        transferToAccountId: txType === "TRANSFER" ? parseInt(transferToAccountId) : null,
-        categoryId: categoryId ? parseInt(categoryId) : null,
-        amount: parsedAmount,
-        type: txType,
-        paymentType: paymentType || (txType === "TRANSFER" ? "TRANSFER" : "CASH"),
-        payee: payee.trim() || null,
-        note: note.trim() || null,
-        transactionDate: new Date(date).toISOString(),
-      };
-
       const res = await apiFetch("/api/v1/transactions", {
         method: "PUT",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
@@ -201,28 +226,18 @@ export default function EditTransactionModal({
         throw new Error(json.message || "Failed to update transaction.");
       }
 
-      // Build updated transaction item
-      const updatedTx: TransactionItem = json.data || {
-        ...transaction,
-        amount: parsedAmount,
-        type: txType,
-        paymentType: payload.paymentType,
-        note: payload.note,
-        payee: payload.payee,
-        transactionDate: payload.transactionDate,
-        accountId: payload.accountId,
-        accountName: accounts.find((a) => String(a.id) === accountId)?.name || transaction.accountName,
-        transferToAccountId: payload.transferToAccountId,
-        transferToAccountName: txType === "TRANSFER" ? accounts.find((a) => String(a.id) === transferToAccountId)?.name || null : null,
-        categoryId: payload.categoryId,
-        categoryName: categories.find((c) => String(c.id) === categoryId)?.name || (txType === "TRANSFER" ? "Transfer" : "General"),
-      };
-
-      onSuccess(updatedTx, json.accounts, json.totalBalance);
-      onClose();
+      onSuccess(optimisticTx, json.accounts, json.totalBalance);
+      if (!rollback) onClose();
     } catch (err: any) {
-      setErrorMessage(err.message || "An error occurred while saving changes.");
+      const msg = err.message || "An error occurred while saving changes.";
+      if (rollback) {
+        rollback();
+        onError?.(msg);
+      } else {
+        setErrorMessage(msg);
+      }
     } finally {
+      onSyncEnd();
       setIsLoading(false);
     }
   };

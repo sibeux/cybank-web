@@ -322,10 +322,15 @@ export default function CashflowCharts({
 
   // Fetch analytics data whenever the resolved periode range changes, the parent
   // reports a mutation, or the tab regains visibility
+  const loadedRangeRef = useRef<string | null>(null);
   useEffect(() => {
     let isCancelled = false;
+    const rangeKey = `${startDate}|${endDate}`;
+    // Shimmer only on first load or when the period changes; mutation refreshes
+    // (refreshKey) and focus syncs revalidate silently in the background.
+    const isBackgroundRefresh = loadedRangeRef.current === rangeKey;
     const fetchAnalytics = async () => {
-      setLoading(true);
+      if (!isBackgroundRefresh) setLoading(true);
       try {
         const params = new URLSearchParams({ startDate, endDate });
         // no-store: the analytics numbers must never be served from the HTTP cache
@@ -333,6 +338,7 @@ export default function CashflowCharts({
         const json = await res.json();
         if (json.success && !isCancelled) {
           setData(json.data);
+          loadedRangeRef.current = rangeKey;
         }
       } catch (err) {
         console.error("Failed to fetch analytics:", err);

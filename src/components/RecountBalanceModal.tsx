@@ -39,6 +39,8 @@ interface RecountBalanceModalProps {
   accounts: AccountItem[];
   formatRupiah: (val: number) => string;
   onSuccess: (updatedAccounts: AccountItem[], newTotalBalance: number) => void;
+  onSyncStart: () => void;
+  onSyncEnd: () => void;
   initialAccountId?: number | null;
 }
 
@@ -48,6 +50,8 @@ export default function RecountBalanceModal({
   accounts,
   formatRupiah,
   onSuccess,
+  onSyncStart,
+  onSyncEnd,
   initialAccountId = null,
 }: RecountBalanceModalProps) {
   useScrollLock(isOpen);
@@ -233,6 +237,7 @@ export default function RecountBalanceModal({
 
     setIsCreatingAcc(true);
     setErrorMessage(null);
+    onSyncStart();
 
     try {
       const cleanBal = parseFloat(newAccBalance.replace(/\D/g, "")) || 0;
@@ -276,6 +281,7 @@ export default function RecountBalanceModal({
         setErrorMessage("Failed to create new account.");
       }
     } finally {
+      onSyncEnd();
       setIsCreatingAcc(false);
     }
   };
@@ -289,6 +295,7 @@ export default function RecountBalanceModal({
 
     setIsLoading(true);
     setErrorMessage(null);
+    onSyncStart();
 
     try {
       const updates = accounts.map((acc) => ({
@@ -327,6 +334,7 @@ export default function RecountBalanceModal({
         setErrorMessage("An error occurred while processing the balance recount.");
       }
     } finally {
+      onSyncEnd();
       setIsLoading(false);
     }
   };

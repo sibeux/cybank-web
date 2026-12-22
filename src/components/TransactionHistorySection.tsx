@@ -199,19 +199,14 @@ export default function TransactionHistorySection({
 
   const confirmDeleteTransaction = async () => {
     if (!transactionToDelete || isDeletingTransaction) return;
-    setIsDeletingTransaction(true);
+    // Optimistic: the parent removes the row immediately and syncs in the
+    // background (rolling back + showing an error toast on failure), so the
+    // dialog closes right away instead of waiting for the API.
+    const targetId = transactionToDelete.id;
     setDeleteError(false);
-    try {
-      const deleted = await handleDeleteTransaction(transactionToDelete.id);
-      if (deleted) {
-        setTransactionToDelete(null);
-        setSelectedTxForDetail(null);
-      } else {
-        setDeleteError(true);
-      }
-    } finally {
-      setIsDeletingTransaction(false);
-    }
+    setTransactionToDelete(null);
+    setSelectedTxForDetail(null);
+    void handleDeleteTransaction(targetId);
   };
 
   // Tone badge kategori untuk modal detail

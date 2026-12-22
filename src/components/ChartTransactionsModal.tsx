@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { useScrollLock } from "@/lib/useScrollLock";
@@ -121,12 +121,16 @@ export default function ChartTransactionsModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, onClose]);
 
+  const loadedQueryRef = useRef<string | null>(null);
   useEffect(() => {
     if (!selection) return;
     let isCancelled = false;
+    const queryKey = JSON.stringify([selection, page, typeFilter]);
+    // Silent revalidation when only refreshKey changed (background sync).
+    const isBackgroundRefresh = loadedQueryRef.current === queryKey;
 
     const loadTransactions = async () => {
-      setLoading(true);
+      if (!isBackgroundRefresh) setLoading(true);
       setError(null);
       try {
         const params = new URLSearchParams({
@@ -159,6 +163,7 @@ export default function ChartTransactionsModal({
         }
 
         if (isCancelled) return;
+        loadedQueryRef.current = queryKey;
         setTransactions(Array.isArray(json.data) ? json.data : []);
         setSummary(
           json.summary || { totalIncome: 0, totalExpense: 0, totalTransfer: 0, net: 0 }

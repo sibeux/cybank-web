@@ -156,6 +156,10 @@ export default function DashboardClient({
   // Transactions state
   const [transactions, setTransactions] = useState<TransactionItem[]>(initialData.transactions);
   const [accounts, setAccounts] = useState<AccountItem[]>(initialData.accounts);
+  const accountsRef = useRef(accounts);
+  useEffect(() => {
+    accountsRef.current = accounts;
+  }, [accounts]);
   const [stats, setStats] = useState(initialData.stats);
   const [totalFilteredCount, setTotalFilteredCount] = useState<number>(initialData.stats.totalTxCount);
   const [periodSummary, setPeriodSummary] = useState<{
@@ -225,6 +229,56 @@ export default function DashboardClient({
   const [recountAccountId, setRecountAccountId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const activeSyncCountRef = useRef(0);
+  // Pending navigation awaiting confirmation because a sync is still running.
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+
+  const beginSync = useCallback(() => {
+    activeSyncCountRef.current += 1;
+    setIsSyncing(true);
+  }, []);
+
+  const endSync = useCallback(() => {
+    activeSyncCountRef.current = Math.max(0, activeSyncCountRef.current - 1);
+    setIsSyncing(activeSyncCountRef.current > 0);
+  }, []);
+
+  useEffect(() => {
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (activeSyncCountRef.current === 0) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+
+    // Client-side navigation (Next <Link>) does not fire beforeunload, so intercept
+    // internal anchor clicks while a sync is running and ask for confirmation.
+    const interceptLinkClick = (event: MouseEvent) => {
+      if (activeSyncCountRef.current === 0) return;
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const href = url.pathname + url.search + url.hash;
+      setPendingLeave(() => () => {
+        window.location.assign(href);
+      });
+    };
+
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    document.addEventListener("click", interceptLinkClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", warnBeforeUnload);
+      document.removeEventListener("click", interceptLinkClick, true);
+    };
+  }, []);
+
+
+
 
   // Form states for Add Transaction
   const [amount, setAmount] = useState("");
@@ -453,11 +507,14 @@ export default function DashboardClient({
 
   // Master fetch function for SPA data retrieval
   const fetchFilteredTransactions = useCallback(
-    async (targetLimit: number, targetPage: number, append: boolean = false) => {
-      if (!append) {
-        setIsFetchingFilter(true);
-      } else {
+    async (targetLimit: number, targetPage: number, append: boolean = false, silent: boolean = false) => {
+      const accounts = accountsRef.current;
+      // silent = background revalidation after a mutation: keep the current list
+      // on screen (no shimmer) and swap in fresh data when it arrives.
+      if (append) {
         setIsLoadingMore(true);
+      } else if (!silent) {
+        setIsFetchingFilter(true);
       }
 
       try {
@@ -528,7 +585,7 @@ export default function DashboardClient({
         setIsLoadingMore(false);
       }
     },
-    [getDateRangeQuery, selectedType, selectedCategory, selectedAccount, search, sortBy, sortOrder, initialData.categories, accounts]
+    [getDateRangeQuery, selectedType, selectedCategory, selectedAccount, search, sortBy, sortOrder, initialData.categories]
   );
 
   // Trigger fetch whenever filter criteria changes
@@ -559,6 +616,31 @@ export default function DashboardClient({
     fetchFilteredTransactions,
   ]);
 
+  // Optimistically adjust the period summary cards (Period Expense/Income/...)
+  // when a mutated transaction falls inside the currently selected date range.
+  const applyTransactionToSummary = useCallback(
+    (tx: Pick<TransactionItem, "type" | "amount" | "transactionDate">, direction: 1 | -1) => {
+      const { start, end } = getDateRangeQuery();
+      const d = new Date(tx.transactionDate);
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      if ((start && day < start) || (end && day > end)) return;
+      const type = tx.type.toUpperCase();
+      if (selectedType !== "ALL" && selectedType !== type) return;
+      const amt = (Number(tx.amount) || 0) * direction;
+      setPeriodSummary((prev) => {
+        const next = {
+          totalExpense: prev.totalExpense + (type === "EXPENSE" ? amt : 0),
+          totalIncome: prev.totalIncome + (type === "INCOME" ? amt : 0),
+          totalTransfer: prev.totalTransfer + (type === "TRANSFER" ? amt : 0),
+          net: prev.net,
+        };
+        next.net = next.totalIncome - next.totalExpense - next.totalTransfer;
+        return next;
+      });
+    },
+    [getDateRangeQuery, selectedType]
+  );
+
   // Handle pagination page change
   const handlePageChange = (newPage: number) => {
     setPage(newPage);
@@ -575,7 +657,7 @@ export default function DashboardClient({
       type: "success",
       text: `Balance successfully adjusted! Current total balance: ${formatRupiah(newTotalBalance)}`,
     });
-    fetchFilteredTransactions(pageSize, 1, false);
+    fetchFilteredTransactions(pageSize, 1, false, true);
     bumpChartRefresh();
     router.refresh();
   };
@@ -599,14 +681,25 @@ export default function DashboardClient({
       }));
     }
 
-    setMessage({
-      type: "success",
-      text: "Transaction updated successfully!",
-    });
-
-    fetchFilteredTransactions(pageSize, page, false);
+    fetchFilteredTransactions(pageSize, page, false, true);
     bumpChartRefresh();
   };
+
+  // Optimistic edit: apply immediately, return a rollback for failures.
+  const handleOptimisticUpdate = (original: TransactionItem, updated: TransactionItem) => {
+    setTransactions((prev) => prev.map((t) => (t.id === original.id ? updated : t)));
+    setAccounts((prev) => applyTransactionToAccounts(applyTransactionToAccounts(prev, original, -1), updated, 1));
+    applyTransactionToSummary(original, -1);
+    applyTransactionToSummary(updated, 1);
+    return () => {
+      applyTransactionToSummary(updated, -1);
+      applyTransactionToSummary(original, 1);
+      setTransactions((prev) => prev.map((t) => (t.id === original.id ? original : t)));
+      setAccounts((prev) => applyTransactionToAccounts(applyTransactionToAccounts(prev, updated, -1), original, 1));
+    };
+  };
+
+  const handleUpdateTransactionError = (text: string) => setMessage({ type: "error", text });
 
   const handleResetFilters = () => {
     setDateFilterMode("DAILY");
@@ -622,8 +715,15 @@ export default function DashboardClient({
     setSortOrder("desc");
   };
 
-  const handleLogout = async () => {
+  const handleLogout = async (force: boolean = false) => {
     if (isLoggingOut) return;
+    if (!force && activeSyncCountRef.current > 0) {
+      setIsLogoutModalOpen(false);
+      setPendingLeave(() => () => {
+        void handleLogout(true);
+      });
+      return;
+    }
     setIsLoggingOut(true);
     setLogoutError(false);
     try {
@@ -647,104 +747,121 @@ export default function DashboardClient({
       return;
     }
 
-    setIsLoading(true);
     setMessage(null);
 
+    const parsedAmount = parseFloat(amount.replace(/\./g, ""));
+    const fromAccount = accounts.find((a) => String(a.id) === String(accountId));
+    const toAccount = accounts.find((a) => String(a.id) === String(transferToAccountId));
+    const isTransfer = txType === "TRANSFER";
+    const transactionDate = new Date(date).toISOString();
+    const optimisticId = -Date.now();
+    const optimisticTx: TransactionItem = {
+      id: optimisticId,
+      amount: parsedAmount,
+      type: txType,
+      paymentType: isTransfer ? "TRANSFER" : "CASH",
+      note: note || (isTransfer ? `Transfer to ${toAccount?.name || "Account"}` : ""),
+      payee: isTransfer ? toAccount?.name || "" : "",
+      transactionDate,
+      accountId: parseInt(accountId),
+      accountName: fromAccount?.name || "My Cash",
+      categoryId: categoryId ? parseInt(categoryId) : undefined,
+      transferToAccountId: isTransfer ? parseInt(transferToAccountId) : null,
+      transferToAccountName: isTransfer ? toAccount?.name : null,
+      categoryName:
+        initialData.categories.find((c) => String(c.id) === categoryId)?.name || (isTransfer ? "Transfer" : "General"),
+    };
+
+    // Stats delta (transfers move money between own accounts -> total unchanged)
+    const balanceDelta = txType === "EXPENSE" ? -parsedAmount : txType === "INCOME" ? parsedAmount : 0;
+    const expenseDelta = txType === "EXPENSE" ? parsedAmount : 0;
+    const incomeDelta = txType === "INCOME" ? parsedAmount : 0;
+    const applyStats = (dir: 1 | -1) =>
+      setStats((prev) => ({
+        ...prev,
+        totalBalance: prev.totalBalance + balanceDelta * dir,
+        monthlyExpense: prev.monthlyExpense + expenseDelta * dir,
+        monthlyIncome: prev.monthlyIncome + incomeDelta * dir,
+        totalTxCount: Math.max(0, prev.totalTxCount + dir),
+      }));
+
+    // Optimistic update: list, balances & stats change instantly, modal closes,
+    // and the API call runs as a background sync.
+    setTransactions((prev) => [optimisticTx, ...prev]);
+    setTotalFilteredCount((prev) => prev + 1);
+    setAccounts((prev) => applyTransactionToAccounts(prev, optimisticTx, 1));
+    applyStats(1);
+    applyTransactionToSummary(optimisticTx, 1);
+    setIsAddModalOpen(false);
+    setAmount("");
+    setNote("");
+    setDate(getLocalDateTimeString());
+
+    const rollback = () => {
+      setTransactions((prev) => prev.filter((t) => t.id !== optimisticId));
+      setTotalFilteredCount((prev) => Math.max(0, prev - 1));
+      setAccounts((prev) => applyTransactionToAccounts(prev, optimisticTx, -1));
+      applyStats(-1);
+      applyTransactionToSummary(optimisticTx, -1);
+    };
+
+    beginSync();
     try {
-      const parsedAmount = parseFloat(amount.replace(/\./g, ""));
       const res = await apiFetch("/api/v1/transactions", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           accountId,
-          transferToAccountId: txType === "TRANSFER" ? transferToAccountId : undefined,
+          transferToAccountId: isTransfer ? transferToAccountId : undefined,
           categoryId: categoryId || undefined,
           amount: parsedAmount,
           type: txType,
           note,
-          transactionDate: new Date(date).toISOString(),
+          transactionDate,
         }),
       });
 
       const json = await res.json();
       if (json.success) {
-        setMessage({ type: "success", text: "New transaction saved successfully!" });
-        const fromAccount = accounts.find((a) => String(a.id) === String(accountId));
-        const toAccount = accounts.find((a) => String(a.id) === String(transferToAccountId));
-
-        const newTx: TransactionItem = {
-          id: json.data?.id || Date.now(),
-          amount: Number(json.data?.amount || parsedAmount),
-          type: txType,
-          paymentType: json.data?.paymentType || (txType === "TRANSFER" ? "TRANSFER" : "CASH"),
-          note: note || (txType === "TRANSFER" ? `Transfer to ${toAccount?.name || "Account"}` : ""),
-          payee: json.data?.payee || (txType === "TRANSFER" ? toAccount?.name : ""),
-          transactionDate: new Date(date).toISOString(),
-          accountId: parseInt(accountId),
-          accountName: fromAccount?.name || "My Cash",
-          categoryId: categoryId ? parseInt(categoryId) : undefined,
-          transferToAccountId: txType === "TRANSFER" ? parseInt(transferToAccountId) : undefined,
-          transferToAccountName: txType === "TRANSFER" ? toAccount?.name : undefined,
-          categoryName: initialData.categories.find((c) => String(c.id) === categoryId)?.name || (txType === "TRANSFER" ? "Transfer" : "General"),
-        };
-        setTransactions((prev) => [newTx, ...prev]);
-
-        const delta = parsedAmount;
-        if (txType === "EXPENSE") {
-          setStats((prev) => ({
-            ...prev,
-            totalBalance: prev.totalBalance - delta,
-            monthlyExpense: prev.monthlyExpense + delta,
-            totalTxCount: prev.totalTxCount + 1,
-          }));
-          setAccounts((prev) =>
-            prev.map((acc) =>
-              String(acc.id) === String(accountId) ? { ...acc, balance: acc.balance - delta } : acc
-            )
-          );
-        } else if (txType === "INCOME") {
-          setStats((prev) => ({
-            ...prev,
-            totalBalance: prev.totalBalance + delta,
-            monthlyIncome: prev.monthlyIncome + delta,
-            totalTxCount: prev.totalTxCount + 1,
-          }));
-          setAccounts((prev) =>
-            prev.map((acc) =>
-              String(acc.id) === String(accountId) ? { ...acc, balance: acc.balance + delta } : acc
-            )
-          );
-        } else if (txType === "TRANSFER") {
-          setStats((prev) => ({
-            ...prev,
-            totalTxCount: prev.totalTxCount + 1,
-          }));
-          setAccounts((prev) => applyTransactionToAccounts(prev, {
-            type: txType,
-            amount: delta,
-            accountId: parseInt(accountId),
-            transferToAccountId: parseInt(transferToAccountId),
-          }, 1));
-        }
-
-        setIsAddModalOpen(false);
-        setAmount("");
-        setNote("");
-        setDate(getLocalDateTimeString());
+        const realId = Number(json.data?.id) || optimisticId;
+        setTransactions((prev) =>
+          prev.map((t) =>
+            t.id === optimisticId
+              ? {
+                  ...t,
+                  id: realId,
+                  paymentType: json.data?.paymentType || t.paymentType,
+                  payee: json.data?.payee ?? t.payee,
+                }
+              : t
+          )
+        );
         bumpChartRefresh();
+        // Reconcile summary/list with the server silently (no shimmer).
+        fetchFilteredTransactions(pageSize, page, false, true);
       } else {
+        rollback();
         setMessage({ type: "error", text: json.message || "Failed to record transaction" });
       }
     } catch (err: any) {
-      setMessage({ type: "error", text: err.message });
+      rollback();
+      setMessage({ type: "error", text: err.message || "Failed to record transaction" });
     } finally {
-      setIsLoading(false);
+      endSync();
     }
   };
 
   const handleDeleteTransaction = async (id: number) => {
+    const deletedIndex = transactions.findIndex((transaction) => transaction.id === id);
+    const deletedTransaction = deletedIndex >= 0 ? transactions[deletedIndex] : undefined;
+    setTransactions((prev) => prev.filter((transaction) => transaction.id !== id));
+    setTotalFilteredCount((prev) => Math.max(0, prev - 1));
+    if (deletedTransaction) {
+      setAccounts((prev) => applyTransactionToAccounts(prev, deletedTransaction, -1));
+      applyTransactionToSummary(deletedTransaction, -1);
+    }
+
+    beginSync();
     try {
       const res = await apiFetch(`/api/v1/transactions?id=${id}`, {
         method: "DELETE",
@@ -752,22 +869,41 @@ export default function DashboardClient({
 
       const json = await res.json();
       if (json.success) {
-        const deletedTransaction = transactions.find((transaction) => transaction.id === id);
-        if (deletedTransaction) {
-          setAccounts((prev) => applyTransactionToAccounts(prev, deletedTransaction, -1));
-        }
-        setTransactions((prev) => prev.filter((t) => t.id !== id));
-        setTotalFilteredCount((prev) => Math.max(0, prev - 1));
         bumpChartRefresh();
+        fetchFilteredTransactions(pageSize, page, false, true);
         setMessage({ type: "success", text: "Transaction deleted successfully." });
         return true;
       } else {
+        setTransactions((prev) => {
+          if (!deletedTransaction) return prev;
+          const restored = [...prev];
+          restored.splice(Math.min(deletedIndex, restored.length), 0, deletedTransaction);
+          return restored;
+        });
+        setTotalFilteredCount((prev) => prev + 1);
+        if (deletedTransaction) {
+          setAccounts((prev) => applyTransactionToAccounts(prev, deletedTransaction, 1));
+          applyTransactionToSummary(deletedTransaction, 1);
+        }
         setMessage({ type: "error", text: json.message || "Failed to delete transaction." });
         return false;
       }
     } catch (err: any) {
+      setTransactions((prev) => {
+        if (!deletedTransaction) return prev;
+        const restored = [...prev];
+        restored.splice(Math.min(deletedIndex, restored.length), 0, deletedTransaction);
+        return restored;
+      });
+      setTotalFilteredCount((prev) => prev + 1);
+      if (deletedTransaction) {
+        setAccounts((prev) => applyTransactionToAccounts(prev, deletedTransaction, 1));
+        applyTransactionToSummary(deletedTransaction, 1);
+      }
       setMessage({ type: "error", text: err.message });
       return false;
+    } finally {
+      endSync();
     }
   };
 
@@ -778,6 +914,7 @@ export default function DashboardClient({
     setIsLoading(true);
     setMessage(null);
 
+    beginSync();
     try {
       const formData = new FormData();
       formData.append("file", csvFile);
@@ -803,6 +940,7 @@ export default function DashboardClient({
     } catch (err: any) {
       setMessage({ type: "error", text: err.message });
     } finally {
+      endSync();
       setIsLoading(false);
     }
   };
@@ -822,6 +960,66 @@ export default function DashboardClient({
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 font-sans pb-16 transition-colors duration-200">
+      {/* Unsynced-changes leave confirmation */}
+      {pendingLeave && (
+        <div
+          onClick={() => setPendingLeave(null)}
+          className="fixed inset-0 z-60 bg-black/60 dark:bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in"
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="leave-sync-title"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border-t sm:border border-slate-200 dark:bg-slate-900 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl w-full max-w-sm p-6 space-y-4 shadow-2xl text-center"
+          >
+            <div
+              className={`mx-auto w-12 h-12 rounded-2xl flex items-center justify-center ${
+                isSyncing
+                  ? "bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
+                  : "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+              }`}
+            >
+              {isSyncing ? <Loader2 className="w-6 h-6 animate-spin" /> : <CheckCircle2 className="w-6 h-6" />}
+            </div>
+            <div className="space-y-1.5">
+              <h3 id="leave-sync-title" className="text-base font-bold text-slate-900 dark:text-white">
+                {isSyncing ? "Changes are still syncing" : "All changes synced"}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isSyncing
+                  ? "Some data is still being saved in the background. If you leave now, your latest changes may not be synced."
+                  : "Background sync finished. It&apos;s now safe to leave this page."}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingLeave(null)}
+                className="flex-1 px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+              >
+                Stay
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const go = pendingLeave;
+                  setPendingLeave(null);
+                  go();
+                }}
+                className={`flex-1 px-4 py-2.5 text-xs font-semibold rounded-xl transition cursor-pointer ${
+                  isSyncing
+                    ? "bg-rose-500 hover:bg-rose-400 text-white"
+                    : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"
+                }`}
+              >
+                {isSyncing ? "Leave anyway" : "Continue"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Header */}
       <header className="border-b border-slate-200 bg-white/80 dark:border-slate-800 dark:bg-slate-900/80 backdrop-blur sticky top-0 z-30 transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
@@ -866,6 +1064,21 @@ export default function DashboardClient({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <div
+              role="status"
+              aria-live="polite"
+              title={isSyncing ? "A sync is in progress. Leaving now may interrupt saving changes." : "All changes are synced."}
+              aria-label={isSyncing ? "Syncing in background" : "All changes synced"}
+              className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border p-2 lg:px-2.5 lg:py-1.5 text-xs font-semibold ${
+                isSyncing
+                  ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-400"
+              }`}
+            >
+              {isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              <span className="hidden lg:inline">{isSyncing ? "Syncing…" : "Synced"}</span>
+            </div>
+
             {/* Privacy: Hide Amount of Cash Button */}
             <button
               onClick={toggleHideAmount}
@@ -1892,6 +2105,8 @@ export default function DashboardClient({
         accounts={accounts}
         formatRupiah={formatRupiah}
         onSuccess={handleRecountSuccess}
+        onSyncStart={beginSync}
+        onSyncEnd={endSync}
         initialAccountId={recountAccountId}
       />
 
@@ -1905,6 +2120,10 @@ export default function DashboardClient({
         formatRupiah={formatRupiah}
         hideAmount={hideAmount}
         onSuccess={handleUpdateTransactionSuccess}
+        onOptimisticUpdate={handleOptimisticUpdate}
+        onError={handleUpdateTransactionError}
+        onSyncStart={beginSync}
+        onSyncEnd={endSync}
       />
 
       {/* MODAL: Logout Confirmation */}
@@ -1949,7 +2168,7 @@ export default function DashboardClient({
               </button>
               <button
                 type="button"
-                onClick={handleLogout}
+                onClick={() => handleLogout()}
                 disabled={isLoggingOut}
                 aria-busy={isLoggingOut}
                 className="py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow-md shadow-rose-500/20 transition cursor-pointer disabled:opacity-70 disabled:cursor-wait inline-flex items-center justify-center gap-2"
