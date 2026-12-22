@@ -659,7 +659,20 @@ export default function DashboardClient({
     });
     fetchFilteredTransactions(pageSize, 1, false, true);
     bumpChartRefresh();
-    router.refresh();
+  };
+
+  const handleOptimisticRecount = (updatedAccounts: AccountItem[]) => {
+    const previousAccounts = accounts;
+    const previousTotal = stats.totalBalance;
+    setAccounts(updatedAccounts);
+    setStats((prev) => ({
+      ...prev,
+      totalBalance: updatedAccounts.reduce((sum, a) => sum + (Number(a.balance) || 0), 0),
+    }));
+    return () => {
+      setAccounts(previousAccounts);
+      setStats((prev) => ({ ...prev, totalBalance: previousTotal }));
+    };
   };
 
   const handleUpdateTransactionSuccess = (
@@ -2105,6 +2118,8 @@ export default function DashboardClient({
         accounts={accounts}
         formatRupiah={formatRupiah}
         onSuccess={handleRecountSuccess}
+        onOptimisticUpdate={handleOptimisticRecount}
+        onError={(text) => setMessage({ type: "error", text })}
         onSyncStart={beginSync}
         onSyncEnd={endSync}
         initialAccountId={recountAccountId}

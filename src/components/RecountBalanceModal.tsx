@@ -39,6 +39,9 @@ interface RecountBalanceModalProps {
   accounts: AccountItem[];
   formatRupiah: (val: number) => string;
   onSuccess: (updatedAccounts: AccountItem[], newTotalBalance: number) => void;
+  /** Apply the recount instantly; returns a rollback used if the background sync fails. */
+  onOptimisticUpdate?: (updatedAccounts: AccountItem[]) => () => void;
+  onError?: (message: string) => void;
   onSyncStart: () => void;
   onSyncEnd: () => void;
   initialAccountId?: number | null;
@@ -50,7 +53,8 @@ export default function RecountBalanceModal({
   accounts,
   formatRupiah,
   onSuccess,
-  onSyncStart,
+  onOptimisticUpdate,
+  onError,  onSyncStart,
   onSyncEnd,
   initialAccountId = null,
 }: RecountBalanceModalProps) {
@@ -293,19 +297,27 @@ export default function RecountBalanceModal({
       return;
     }
 
-    setIsLoading(true);
     setErrorMessage(null);
+
+    const updates = accounts.map((acc) => ({
+      id: acc.id,
+      name: (accountNames[acc.id] ?? acc.name).trim(),
+      type: (accountTypes[acc.id] ?? acc.type).toUpperCase(),
+      balance: finalAccountValues[acc.id] ?? acc.balance,
+      investedAmount: Number((investedAmounts[acc.id] ?? String(acc.investedAmount ?? acc.balance)).replace(/\./g, "")) || 0,
+    }));
+
+    // Optimistic: update balances instantly and close; the API syncs in background.
+    const optimisticAccounts: AccountItem[] = accounts.map((acc) => {
+      const u = updates.find((x) => x.id === acc.id)!;
+      return { ...acc, name: u.name, type: u.type, balance: Number(u.balance) || 0, investedAmount: u.investedAmount };
+    });
+    const rollback = onOptimisticUpdate?.(optimisticAccounts);
+    if (rollback) onClose();
+    else setIsLoading(true);
     onSyncStart();
 
     try {
-      const updates = accounts.map((acc) => ({
-        id: acc.id,
-        name: (accountNames[acc.id] ?? acc.name).trim(),
-        type: (accountTypes[acc.id] ?? acc.type).toUpperCase(),
-        balance: finalAccountValues[acc.id] ?? acc.balance,
-        investedAmount: Number((investedAmounts[acc.id] ?? String(acc.investedAmount ?? acc.balance)).replace(/\./g, "")) || 0,
-      }));
-
       const res = await apiFetch("/api/v1/accounts/recount", {
         method: "POST",
         headers: {
@@ -326,12 +338,14 @@ export default function RecountBalanceModal({
       }
 
       onSuccess(data.data.accounts, data.data.totalBalance);
-      onClose();
+      if (!rollback) onClose();
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setErrorMessage(err.message);
+      const msg = err instanceof Error ? err.message : "An error occurred while processing the balance recount.";
+      if (rollback) {
+        rollback();
+        onError?.(msg);
       } else {
-        setErrorMessage("An error occurred while processing the balance recount.");
+        setErrorMessage(msg);
       }
     } finally {
       onSyncEnd();
