@@ -28,10 +28,23 @@ function getAuthToken() {
     return null;
 }
 
-// Verifikasi dan ekstrak data User dari JWT
-function getAuthUser() {
-    $token = getAuthToken();
-    if (!$token) {
+// Ambil secret JWT dari environment. Fail-closed jika kosong.
+function getJwtSecret() {
+    $secret = getenv('JWT_SECRET');
+    if ($secret === false || trim($secret) === '') {
+        $secret = getenv('JWT_AUTH_SECRET');
+    }
+    if ($secret === false || trim($secret) === '') {
+        $secret = $_ENV['JWT_SECRET'] ?? ($_ENV['JWT_AUTH_SECRET'] ?? '');
+    }
+    $secret = trim((string) $secret);
+    return $secret !== '' ? $secret : null;
+}
+
+// Verifikasi signature HS256 dan klaim waktu JWT.
+function verifyJwtToken($token) {
+    $secret = getJwtSecret();
+    if (!$secret) {
         return null;
     }
 
@@ -40,15 +53,48 @@ function getAuthUser() {
         return null;
     }
 
-    $payloadJson = base64UrlDecode($parts[1]);
-    $payload = json_decode($payloadJson, true);
-
-    if (!$payload) {
+    [$headerB64, $payloadB64, $signatureB64] = $parts;
+    $header = json_decode(base64UrlDecode($headerB64), true);
+    if (!is_array($header) || ($header['alg'] ?? '') !== 'HS256') {
         return null;
     }
 
-    // Periksa expired jika ada
-    if (isset($payload['exp']) && $payload['exp'] < time()) {
+    $signature = base64UrlDecode($signatureB64);
+    if ($signature === false || $signature === '') {
+        return null;
+    }
+
+    $expectedSignature = hash_hmac('sha256', $headerB64 . '.' . $payloadB64, $secret, true);
+    if (!hash_equals($expectedSignature, $signature)) {
+        return null;
+    }
+
+    $payload = json_decode(base64UrlDecode($payloadB64), true);
+    if (!is_array($payload)) {
+        return null;
+    }
+
+    $now = time();
+    if (!isset($payload['exp']) || !is_numeric($payload['exp']) || (int) $payload['exp'] < $now) {
+        return null;
+    }
+
+    if (isset($payload['nbf']) && is_numeric($payload['nbf']) && (int) $payload['nbf'] > $now) {
+        return null;
+    }
+
+    return $payload;
+}
+
+// Verifikasi dan ekstrak data User dari JWT
+function getAuthUser() {
+    $token = getAuthToken();
+    if (!$token) {
+        return null;
+    }
+
+    $payload = verifyJwtToken($token);
+    if (!$payload) {
         return null;
     }
 
@@ -57,7 +103,7 @@ function getAuthUser() {
         return null;
     }
 
-    $data = isset($payload['data']) ? $payload['data'] : [];
+    $data = isset($payload['data']) && is_array($payload['data']) ? $payload['data'] : [];
 
     return [
         'userId' => $sub,

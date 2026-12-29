@@ -25,6 +25,29 @@ if ($type === 'TRANSFER' && (!$transferToAccountId || $transferToAccountId === $
     jsonResponse(['success' => false, 'message' => 'Pilih rekening tujuan transfer yang berbeda'], 400);
 }
 
+// Pastikan rekening (dan kategori) benar-benar milik user yang sedang login (cegah IDOR).
+$accCheck = $pdo->prepare("SELECT id FROM cybank_accounts WHERE id = ? AND user_id = ? LIMIT 1");
+$accCheck->execute([$accountId, $userId]);
+if (!$accCheck->fetch()) {
+    jsonResponse(['success' => false, 'message' => 'Account not found'], 404);
+}
+
+if ($type === 'TRANSFER') {
+    $destCheck = $pdo->prepare("SELECT id FROM cybank_accounts WHERE id = ? AND user_id = ? LIMIT 1");
+    $destCheck->execute([$transferToAccountId, $userId]);
+    if (!$destCheck->fetch()) {
+        jsonResponse(['success' => false, 'message' => 'Destination account not found'], 404);
+    }
+}
+
+if ($categoryId !== null) {
+    $catCheck = $pdo->prepare("SELECT id FROM cybank_categories WHERE id = ? AND user_id = ? LIMIT 1");
+    $catCheck->execute([$categoryId, $userId]);
+    if (!$catCheck->fetch()) {
+        jsonResponse(['success' => false, 'message' => 'Category not found'], 404);
+    }
+}
+
 $pdo->beginTransaction();
 try {
     $stmt = $pdo->prepare("
