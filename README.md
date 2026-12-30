@@ -153,6 +153,11 @@ npm run build
 ```
 Hasil build berada di direktori `out/`. Folder `api/` dan file `public/.htaccess` akan disalin bersama untuk hosting di shared hosting cPanel/Apache (`public_html/cybank`).
 
+#### Setup SSH Key untuk CI/CD GitHub Actions
+Workflow `.github/workflows/deploy.yml` men-deploy hasil build ke shared hosting lewat SSH menggunakan secret `SSH_PRIVATE_KEY` (tanpa `sshpass`/password).
+
+Lihat panduan lengkap langkah generate key, import & authorize di cPanel, pengujian lokal, hingga troubleshooting di [docs/ssh-deploy-setup.md](./docs/ssh-deploy-setup.md).
+
 #### Landing Page Commit History Feed
 Bagian **Recent Commit History** pada landing page tidak ditulis manual, tetapi dibaca dari `src/data/git-commits.json` yang dihasilkan oleh script:
 ```bash
@@ -199,6 +204,8 @@ cybank-web/
 │   └── lib/                  # Utilities & helpers
 │       ├── api.ts            # Base API URL helper (/cybank)
 │       └── date.ts           # Local datetime formatter helper
+├── docs/
+│   └── ssh-deploy-setup.md   # Panduan lengkap setup SSH key & CI/CD cPanel
 ├── scripts/
 │   └── generate-git-commits.mjs # git log -> src/data/git-commits.json (run by CI before build)
 ├── .github/
