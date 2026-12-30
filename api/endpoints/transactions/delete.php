@@ -18,10 +18,10 @@ $pdo->beginTransaction();
 try {
     $amount = floatval($tx['amount']);
     $transferToAccountId = !empty($tx['transfer_to_account_id']) ? intval($tx['transfer_to_account_id']) : null;
-    applyTransactionBalanceEffect($pdo, $tx['type'], $amount, intval($tx['account_id']), $transferToAccountId, -1);
+    applyTransactionBalanceEffect($pdo, $tx['type'], $amount, intval($tx['account_id']), $transferToAccountId, -1, $userId);
 
-    $stmt = $pdo->prepare("DELETE FROM cybank_transactions WHERE id = ?");
-    $stmt->execute([$id]);
+    $stmt = $pdo->prepare("DELETE FROM cybank_transactions WHERE id = ? AND user_id = ?");
+    $stmt->execute([$id, $userId]);
 
     $pdo->commit();
     jsonResponse(['success' => true, 'message' => 'Transaksi berhasil dihapus']);

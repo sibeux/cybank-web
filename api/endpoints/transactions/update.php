@@ -50,16 +50,39 @@ if ($type !== 'TRANSFER') {
     $transferToAccountId = null;
 }
 
+// Pastikan rekening (dan kategori) benar-benar milik user yang sedang login (cegah IDOR).
+$accCheck = $pdo->prepare("SELECT id FROM cybank_accounts WHERE id = ? AND user_id = ? LIMIT 1");
+$accCheck->execute([$accountId, $userId]);
+if (!$accCheck->fetch()) {
+    jsonResponse(['success' => false, 'message' => 'Account not found'], 404);
+}
+
+if ($type === 'TRANSFER') {
+    $destCheck = $pdo->prepare("SELECT id FROM cybank_accounts WHERE id = ? AND user_id = ? LIMIT 1");
+    $destCheck->execute([$transferToAccountId, $userId]);
+    if (!$destCheck->fetch()) {
+        jsonResponse(['success' => false, 'message' => 'Destination account not found'], 404);
+    }
+}
+
+if ($categoryId !== null) {
+    $catCheck = $pdo->prepare("SELECT id FROM cybank_categories WHERE id = ? AND user_id = ? LIMIT 1");
+    $catCheck->execute([$categoryId, $userId]);
+    if (!$catCheck->fetch()) {
+        jsonResponse(['success' => false, 'message' => 'Category not found'], 404);
+    }
+}
+
 $pdo->beginTransaction();
 try {
     // 1. Revert Old Transaction Balance Effect
     $oldAmount = floatval($oldTx['amount']);
     $oldAccId = intval($oldTx['account_id']);
     $oldTransferId = !empty($oldTx['transfer_to_account_id']) ? intval($oldTx['transfer_to_account_id']) : null;
-    applyTransactionBalanceEffect($pdo, $oldTx['type'], $oldAmount, $oldAccId, $oldTransferId, -1);
+    applyTransactionBalanceEffect($pdo, $oldTx['type'], $oldAmount, $oldAccId, $oldTransferId, -1, $userId);
 
     // 2. Apply New Transaction Balance Effect
-    applyTransactionBalanceEffect($pdo, $type, $amount, $accountId, $transferToAccountId, 1);
+    applyTransactionBalanceEffect($pdo, $type, $amount, $accountId, $transferToAccountId, 1, $userId);
 
     // 3. Update Transaction Record
     $stmt = $pdo->prepare("

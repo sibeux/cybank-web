@@ -58,7 +58,7 @@ try {
     $stmt->execute([$userId, $accountId, $categoryId, $transferToAccountId, $amount, $type, $paymentType, $note, $payee, $labels, $date]);
     $txId = $pdo->lastInsertId();
 
-    applyTransactionBalanceEffect($pdo, $type, $amount, $accountId, $transferToAccountId, 1);
+    applyTransactionBalanceEffect($pdo, $type, $amount, $accountId, $transferToAccountId, 1, $userId);
 
     $pdo->commit();
     jsonResponse(['success' => true, 'data' => ['id' => $txId]], 201);

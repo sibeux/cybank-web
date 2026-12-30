@@ -12,10 +12,11 @@ require_once __DIR__ . '/categories/color.php';
 require_once __DIR__ . '/categories/format.php';
 require_once __DIR__ . '/transactions/balance.php';
 
-// Urutan pemanggilan penting: header dulu, lalu env, baru Modul lain memakai keduanya.
+// Urutan pemanggilan penting: env dulu agar konfigurasi (mis. CORS) terbaca,
+// lalu header + preflight, baru modul lain memakai keduanya.
 // API stores transaction_date in MySQL DATETIME, so keep its timezone consistent
 // across local and production runtimes when parsing and serializing timestamps.
 date_default_timezone_set('Asia/Jakarta');
+loadEnv();
 sendApiHeaders();
 handlePreflightRequest();
-loadEnv();
