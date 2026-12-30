@@ -45,14 +45,20 @@ jobs:
           # Salin backend PHP Native ke dalam folder out sebelum transfer
           cp -r api out/api
 
-      - name: Install SSH password client
-        run: sudo apt-get update && sudo apt-get install -y sshpass
-
       - name: Deploy to shared hosting via SSH
         env:
-          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
-          tar -czf - -C out . | sshpass -e ssh \
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+
+          tar -czf - -C out . | ssh \
+            -i ~/.ssh/deploy_key \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
             -p 2223 \
             -o StrictHostKeyChecking=no \
             -o UserKnownHostsFile=/dev/null \
